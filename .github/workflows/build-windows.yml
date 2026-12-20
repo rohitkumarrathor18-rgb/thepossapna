@@ -1,0 +1,46 @@
+name: Build Windows POS App
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-windows.yml'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Enable Windows and Get Packages
+        working-directory: thepos
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+
+      - name: Build Windows Release
+        working-directory: thepos
+        run: flutter build windows --release
+
+      - name: Collect Release Files
+        shell: pwsh
+        run: |
+          if (Test-Path "thepos/build/windows/x64/runner/Release") {
+            Copy-Item -Path "thepos/build/windows/x64/runner/Release" -Destination "ThePOS-Windows" -Recurse
+          } elseif (Test-Path "thepos/build/windows/runner/Release") {
+            Copy-Item -Path "thepos/build/windows/runner/Release" -Destination "ThePOS-Windows" -Recurse
+          } else {
+            Write-Error "Release folder not found"
+            exit 1
+          }
+
+      - name: Upload Windows App
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThePOS-Windows-App
+          path: ThePOS-Windows/
