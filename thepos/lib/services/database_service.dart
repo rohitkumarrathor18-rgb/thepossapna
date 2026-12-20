@@ -83,8 +83,96 @@ class CDSEngine {
   Stream<List<Map<String, dynamic>>> streamZones() => _zonesHub.stream;
   Stream<List<Map<String, dynamic>>> streamTables() => _tablesHub.stream;
   Stream<List<Map<String, dynamic>>> streamMenu() => _menuHub.stream;
-  Stream<List<Map<String, dynamic>>> streamOpenSessions() => _openSessionsHub.stream;
-  Stream<List<Map<String, dynamic>>> streamActiveOrders() => _activeOrdersHub.stream;
+  Stream<List<Map<String, dynamic>>> streamOpenSessions() {
+    _ensureWindowsSync();
+    return _openSessionsHub.stream;
+  }
+  Stream<List<Map<String, dynamic>>> streamActiveOrders() {
+    _ensureWindowsSync();
+    return _activeOrdersHub.stream;
+  }
+
+  Timer? _windowsSyncTimer;
+  bool _isRefreshingCaches = false;
+  int _cacheSyncToken = 0;
+
+  void _ensureWindowsSync() {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
+    if (_windowsSyncTimer != null) return;
+    _windowsSyncTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      unawaited(refreshActiveCaches());
+    });
+  }
+
+  void _evictSessionFromLocalCache({
+    String? sessionId,
+    List<int>? orderIds,
+  }) {
+    _cacheSyncToken++;
+    final idSet = (orderIds ?? const <int>[]).toSet();
+
+    final currentOrders = _activeOrdersHub.latest;
+    if (currentOrders != null) {
+      final filteredOrders = currentOrders.where((o) {
+        final oid = int.tryParse((o['id'] ?? '').toString());
+        if (oid != null && idSet.contains(oid)) return false;
+        if (sessionId != null &&
+            sessionId.isNotEmpty &&
+            o['session_id']?.toString() == sessionId) {
+          return false;
+        }
+        return true;
+      }).toList();
+      _activeOrdersHub.pushLocal(filteredOrders);
+    }
+
+    if (sessionId != null && sessionId.isNotEmpty) {
+      final currentSessions = _openSessionsHub.latest;
+      if (currentSessions != null) {
+        final filteredSessions = currentSessions
+            .where((s) => s['id']?.toString() != sessionId)
+            .toList();
+        _openSessionsHub.pushLocal(filteredSessions);
+      }
+    }
+  }
+
+  Future<void> refreshActiveCaches() async {
+    if (_isRefreshingCaches) return;
+    _isRefreshingCaches = true;
+    final int syncToken = ++_cacheSyncToken;
+    try {
+      final results = await Future.wait([
+        client
+            .from('orders')
+            .select()
+            .neq('status', 'COMPLETED')
+            .neq('status', 'CANCELLED')
+            .order('created_at', ascending: false)
+            .limit(500),
+        client
+            .from('table_sessions')
+            .select()
+            .eq('status', 'OPEN')
+            .order('opened_at', ascending: true),
+      ]);
+      if (syncToken != _cacheSyncToken) return;
+
+      final activeOrders = results[0]
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      final openSessions = results[1]
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+
+      _activeOrdersHub.pushLocal(activeOrders);
+      _openSessionsHub.pushLocal(openSessions);
+    } catch (e) {
+      debugPrint('Windows fallback cache sync error: $e');
+    } finally {
+      _isRefreshingCaches = false;
+    }
+  }
 
   late final _CachedStreamHub<List<Map<String, dynamic>>> _addonsHub = _CachedStreamHub<List<Map<String, dynamic>>>(
     () => client
@@ -199,6 +287,8 @@ class CDSEngine {
           'closed_at': DateTime.now().toUtc().toIso8601String(),
         })
         .eq('id', sessionId);
+    _evictSessionFromLocalCache(sessionId: sessionId);
+    unawaited(refreshActiveCaches());
   }
 
   // ==========================================
@@ -868,6 +958,12 @@ class CDSEngine {
       paymentMode: paymentMode,
       settledBy: 'Counter',
     );
+    final settledIds = activeOrders
+        .map((o) => int.tryParse((o['id'] ?? '').toString()))
+        .whereType<int>()
+        .toList();
+    _evictSessionFromLocalCache(sessionId: sessionId, orderIds: settledIds);
+    unawaited(refreshActiveCaches());
   }
 }
 
@@ -886,6 +982,13 @@ class _CachedStreamHub<T> {
     _connect();
   }
 
+  void pushLocal(T data) {
+    latest = data;
+    if (!_controller.isClosed) {
+      _controller.add(data);
+    }
+  }
+
   void _connect() {
     _sub?.cancel();
     _sub = _factory().listen(
@@ -897,6 +1000,14 @@ class _CachedStreamHub<T> {
       },
       onError: (Object err, StackTrace st) {
         debugPrint('Realtime stream error, reconnecting: $err');
+        Future.delayed(const Duration(seconds: 2), () {
+          if (_started && !_controller.isClosed) {
+            _connect();
+          }
+        });
+      },
+      onDone: () {
+        debugPrint('Realtime stream closed, reconnecting...');
         Future.delayed(const Duration(seconds: 2), () {
           if (_started && !_controller.isClosed) {
             _connect();
