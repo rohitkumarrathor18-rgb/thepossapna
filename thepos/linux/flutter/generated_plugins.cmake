@@ -3,8 +3,10 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  app_links_linux
   audioplayers_linux
-  gtk
+  file_selector_linux
+  printing
   url_launcher_linux
 )
 

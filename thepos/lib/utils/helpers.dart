@@ -1,39 +1,62 @@
 // File: lib/utils/helpers.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'dart:async';
+
 import '../services/notification_service.dart';
 
 String formatToAMPM(String? isoString) {
   if (isoString == null || isoString.isEmpty) return '--:--';
   try {
-    DateTime dt = DateTime.parse(isoString).toLocal();
+    final DateTime dt = DateTime.parse(isoString).toLocal();
     return DateFormat('hh:mm a').format(dt);
-  } catch (e) {
+  } catch (_) {
     return '--:--';
   }
 }
 
-int calculateItemPrice(Map<String, dynamic> item, String note) {
-  int basePrice = int.tryParse(item['price'].toString()) ?? 0;
-  return basePrice;
+int calculateItemPrice(Map<String, dynamic> item, [String note = '']) {
+  final int basePrice = int.tryParse(item['price']?.toString() ?? '0') ?? 0;
+  int extraPrice = 0;
+
+  // Agar note mein 'jain' likha hai (capital ya small), toh automatic ₹10 add hoga
+  if (note.toLowerCase().contains('jain')) {
+    extraPrice += 10;
+  }
+
+  return basePrice + extraPrice;
 }
 
-void showProfessionalTopNotification(BuildContext context, String title, String message, IconData icon, Color color, {VoidCallback? onTap}) {
-  
-  // 🔥 FIRE NATIVE SYSTEM NOTIFICATION IN BACKGROUND 🔥
-  String payload = "";
-  if (message.contains("Table: ")) {
-    payload = message.split("Table: ")[1].trim();
-  } else if (message.contains("on ")) {
-    payload = message.split("on ")[1].trim();
-  } else {
-    payload = message; 
-  }
-  showNativeNotification(title, message, payload);
+num parseMenuPrice(Map<String, dynamic> item) {
+  final dynamic raw =
+      item['price'] ?? item['selling_price'] ?? item['rate'] ?? 0;
+  if (raw is num) return raw;
+  return num.tryParse(raw.toString().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+}
 
-  // --- IN-APP OVERLAY LOGIC ---
-  final overlay = Overlay.of(context);
+List sortMenuLowToHigh(
+  Iterable items,
+) {
+  final sorted = items.map((e) => Map<String, dynamic>.from(e)).toList();
+  sorted.sort((a, b) => parseMenuPrice(a).compareTo(parseMenuPrice(b)));
+  return sorted;
+}
+
+void showProfessionalTopNotification(
+  BuildContext context,
+  String title,
+  String message,
+  IconData icon,
+  Color color, {
+  VoidCallback? onTap,
+}) {
+  // Play subtle alert sound + haptic feedback
+  NotificationService.instance.playAlertSound();
+
+  // --- IN-APP TOP OVERLAY LOGIC ---
+  final overlay = Overlay.maybeOf(context);
+  if (overlay == null) return;
+
   late OverlayEntry overlayEntry;
   bool isRemoved = false;
 
@@ -47,52 +70,74 @@ void showProfessionalTopNotification(BuildContext context, String title, String 
   }
 
   overlayEntry = OverlayEntry(
-    builder: (context) {
-      final double screenWidth = MediaQuery.of(context).size.width;
+    builder: (ctx) {
+      final double screenWidth = MediaQuery.of(ctx).size.width;
       final bool isMobile = screenWidth < 600;
 
       final double notifWidth = isMobile ? screenWidth * 0.9 : 400.0;
-      final double leftPos = isMobile ? (screenWidth - notifWidth) / 2 : (screenWidth - notifWidth - 24);
+      final double leftPos = isMobile
+          ? (screenWidth - notifWidth) / 2
+          : (screenWidth - notifWidth - 24);
 
       return Positioned(
-        top: isMobile ? 50.0 : 24.0, 
+        top: isMobile ? 50.0 : 24.0,
         left: leftPos,
         width: notifWidth,
         child: Material(
           color: Colors.transparent,
           child: TweenAnimationBuilder<double>(
             tween: Tween<double>(begin: -150.0, end: 0.0),
-            duration: const Duration(milliseconds: 500),
-            curve: Curves.easeOutBack, 
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutBack,
             builder: (context, value, child) {
-              return Transform.translate(offset: Offset(0, value), child: child);
+              return Transform.translate(
+                offset: Offset(0, value),
+                child: child,
+              );
             },
             child: Dismissible(
               key: UniqueKey(),
-              direction: DismissDirection.horizontal, 
-              onDismissed: (direction) { removeOverlay(); },
+              direction: DismissDirection.horizontal,
+              onDismissed: (_) => removeOverlay(),
               child: GestureDetector(
                 onTap: () {
-                  if (onTap != null) onTap();
-                  removeOverlay(); 
+                  onTap?.call();
+                  removeOverlay();
                 },
                 child: Container(
-                  padding: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 20, vertical: isMobile ? 12 : 16),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isMobile ? 16 : 20,
+                    vertical: isMobile ? 12 : 16,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(isMobile ? 16 : 20),
-                    border: Border.all(color: color.withValues(alpha: 0.2), width: 1.5),
+                    border: Border.all(
+                      color: color.withValues(alpha: 0.2),
+                      width: 1.5,
+                    ),
                     boxShadow: [
-                      BoxShadow(color: color.withValues(alpha: 0.15), blurRadius: 24, offset: const Offset(0, 8))
-                    ]
+                      BoxShadow(
+                        color: color.withValues(alpha: 0.15),
+                        blurRadius: 24,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Container(
                         padding: EdgeInsets.all(isMobile ? 10 : 12),
-                        decoration: BoxDecoration(color: color.withValues(alpha: 0.1), shape: BoxShape.circle),
-                        child: Icon(icon, color: color, size: isMobile ? 22 : 26)
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.1),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          icon,
+                          color: color,
+                          size: isMobile ? 22 : 26,
+                        ),
                       ),
                       const SizedBox(width: 16),
                       Expanded(
@@ -100,19 +145,40 @@ void showProfessionalTopNotification(BuildContext context, String title, String 
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(title, style: TextStyle(fontWeight: FontWeight.w900, fontSize: isMobile ? 15 : 17, color: const Color(0xFF1E293B)), overflow: TextOverflow.ellipsis),
+                            Text(
+                              title,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: isMobile ? 15 : 17,
+                                color: const Color(0xFF1E293B),
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                             const SizedBox(height: 4),
-                            Text(message, style: TextStyle(color: const Color(0xFF64748B), fontSize: isMobile ? 12 : 14, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis, maxLines: 2),
+                            Text(
+                              message,
+                              style: TextStyle(
+                                color: const Color(0xFF64748B),
+                                fontSize: isMobile ? 12 : 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 2,
+                            ),
                           ],
                         ),
                       ),
                       IconButton(
-                        icon: Icon(Icons.close_rounded, color: Colors.grey.shade400, size: isMobile ? 20 : 24),
-                        onPressed: removeOverlay, 
+                        icon: Icon(
+                          Icons.close_rounded,
+                          color: Colors.grey.shade400,
+                          size: isMobile ? 20 : 24,
+                        ),
+                        onPressed: removeOverlay,
                         padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(), 
+                        constraints: const BoxConstraints(),
                         splashRadius: 20,
-                      )
+                      ),
                     ],
                   ),
                 ),
@@ -121,9 +187,9 @@ void showProfessionalTopNotification(BuildContext context, String title, String 
           ),
         ),
       );
-    }
+    },
   );
 
   overlay.insert(overlayEntry);
-  Timer(const Duration(seconds: 4), () { removeOverlay(); });
+  Timer(const Duration(seconds: 4), removeOverlay);
 }

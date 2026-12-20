@@ -1,87 +1,150 @@
 // File: lib/services/notification_service.dart
-import 'dart:io' show Platform;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter/services.dart';
 
-final ValueNotifier<String?> notificationRoutingNotifier = ValueNotifier(null);
-final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin = FlutterLocalNotificationsPlugin();
 
-Future<void> initNotifications() async {
-  // 🔥 FIX 1: Safe Platform Check (Windows aur Web ke liye Native bypass karenge taaki crash na ho)
-  if (kIsWeb || Platform.isWindows || Platform.isLinux) {
-    debugPrint("Native Local Notifications bypassed for Windows/Web. Using In-App Overlay only.");
-    return;
+final ValueNotifier<String?> notificationRoutingNotifier = ValueNotifier<String?>(null);
+class NotificationService {
+  NotificationService._();
+  static final NotificationService instance = NotificationService._();
+
+  bool _isInitialized = false;
+
+  /// App startup par (main.dart mein) call kar sakte ho
+  Future<void> init() async {
+    if (_isInitialized) return;
+    _isInitialized = true;
+    debugPrint('NotificationService initialized');
   }
 
-  // Settings for Android
-  const AndroidInitializationSettings initializationSettingsAndroid = AndroidInitializationSettings('@mipmap/ic_launcher');
-  
-  // Settings for iOS
-  const IOSInitializationSettings initializationSettingsIOS = IOSInitializationSettings(
-    requestAlertPermission: true,
-    requestBadgePermission: true,
-    requestSoundPermission: true,
-  );
-
-  // 🔥 FIX 2: Added Settings for Mac (Isi ki wajah se aapke Mac par null error aaya tha)
-  const MacOSInitializationSettings initializationSettingsMacOS = MacOSInitializationSettings(
-    requestAlertPermission: true,
-    requestBadgePermission: true,
-    requestSoundPermission: true,
-  );
-
-  const InitializationSettings initializationSettings = InitializationSettings(
-    android: initializationSettingsAndroid,
-    iOS: initializationSettingsIOS,
-    macOS: initializationSettingsMacOS, // Mac ki settings pass ki gayi
-  );
-
-  await flutterLocalNotificationsPlugin.initialize(
-    initializationSettings,
-    onSelectNotification: (String? payload) async {
-      if (payload != null) {
-        notificationRoutingNotifier.value = payload;
+  /// Alert sound + haptic vibration trigger karne ke liye
+  Future<void> playAlertSound({bool vibrate = true}) async {
+    try {
+      await SystemSound.play(SystemSoundType.alert);
+      if (vibrate) {
+        await HapticFeedback.heavyImpact();
       }
-    },
-  );
+    } catch (e) {
+      debugPrint('Alert sound error: $e');
+    }
+  }
 
-  debugPrint("Native Local Notifications Initialized for Mobile & Mac");
-}
+  /// General floating notification banner
+  void showNotification(
+    BuildContext context, {
+    required String title,
+    required String message,
+    Color color = const Color(0xFF1E293B),
+    IconData icon = Icons.notifications_active_rounded,
+    bool withSound = false,
+    Duration duration = const Duration(seconds: 3),
+  }) {
+    if (withSound) {
+      playAlertSound();
+    }
 
-Future<void> showNativeNotification(String title, String body, String payloadTable) async {
-  // Prevent Native trigger on Windows and Web
-  if (kIsWeb || Platform.isWindows || Platform.isLinux) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
 
-  const AndroidNotificationDetails androidNotificationDetails = AndroidNotificationDetails(
-    'sapna_pos_alerts', 
-    'POS Alerts',
-    'Important alerts for Kitchen and Waiters', 
-    importance: Importance.max,
-    priority: Priority.high,
-    enableVibration: true,
-    playSound: true,
-  );
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: color,
+          duration: duration,
+          margin: const EdgeInsets.all(16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          content: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: Colors.white, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      message,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+  }
 
-  const IOSNotificationDetails iosNotificationDetails = IOSNotificationDetails(
-    presentSound: true, presentAlert: true, presentBadge: true
-  );
+  /// Kitchen KDS ke liye: Naya KOT aane par
+  void showNewKotAlert(
+    BuildContext context, {
+    required String tableName,
+    required int orderId,
+  }) {
+    showNotification(
+      context,
+      title: 'New KOT #$orderId 🔥',
+      message: '$tableName se naya order aaya hai.',
+      color: Colors.orange.shade800,
+      icon: Icons.soup_kitchen_rounded,
+      withSound: true,
+    );
+  }
 
-  const MacOSNotificationDetails macOsNotificationDetails = MacOSNotificationDetails(
-    presentSound: true, presentAlert: true, presentBadge: true
-  );
+  /// Waiter ke liye: Kitchen se item READY hone par
+  void showOrderReadyAlert(
+    BuildContext context, {
+    required String tableName,
+    required String itemName,
+  }) {
+    showNotification(
+      context,
+      title: 'Order Ready ✓',
+      message: '$tableName: $itemName serve karne ke liye ready hai.',
+      color: const Color(0xFF05CD99),
+      icon: Icons.check_circle_rounded,
+      withSound: true,
+    );
+  }
 
-  const NotificationDetails notificationDetails = NotificationDetails(
-    android: androidNotificationDetails,
-    iOS: iosNotificationDetails,
-    macOS: macOsNotificationDetails,
-  );
-
-  await flutterLocalNotificationsPlugin.show(
-    DateTime.now().millisecond, 
-    title,
-    body,
-    notificationDetails,
-    payload: payloadTable
-  );
+  /// Counter ke liye: Bill request aane par
+  void showBillRequestAlert(
+    BuildContext context, {
+    required String tableName,
+  }) {
+    showNotification(
+      context,
+      title: 'Bill Requested 🧾',
+      message: '$tableName par bill settle karna hai.',
+      color: const Color(0xFF4318FF),
+      icon: Icons.receipt_long_rounded,
+      withSound: true,
+    );
+  }
 }

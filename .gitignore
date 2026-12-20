@@ -1,0 +1,5 @@
+.DS_Store
+thepos/android/build/
+thepos/build/
+thepos/.dart_tool/
+*.apk

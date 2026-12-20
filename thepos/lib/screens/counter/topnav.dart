@@ -1,36 +1,37 @@
 // File: lib/screens/counter/topnav.dart
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import '../admin_dashboard_screen.dart';
+import '../admin/admin_dashboard_screen.dart';
 
-class TopNavBar extends StatefulWidget {
+class TopNavBar extends StatelessWidget {
   final bool isMobile;
   final String staffName;
-  final String shopName; 
+  final String shopName;
   final bool isNotepadMode;
   final String globalSearchQuery;
   final TextEditingController searchController;
   final bool showMobileSearch;
   final int notificationCount;
   final int cartListLength;
-
   final VoidCallback onTakeawayTap;
+  final VoidCallback? onDirectBillTap;
+  final VoidCallback? onGuestOrderTap;
   final VoidCallback onToggleView;
-  final Function(String) onSearchChanged;
+  final Function onSearchChanged;
   final VoidCallback onClearSearch;
   final VoidCallback onToggleMobileSearch;
   final VoidCallback onSyncData;
   final VoidCallback onShowNotifications;
   final VoidCallback onLogout;
   final VoidCallback onOpenCartDrawer;
-  final VoidCallback onAddExpenseTap; 
-  final VoidCallback onMasterKitchenTap; 
+  final VoidCallback? onAddExpenseTap;
+  final VoidCallback? onMasterKitchenTap;
+  final VoidCallback? onAdminTap;
 
   const TopNavBar({
     super.key,
     required this.isMobile,
     required this.staffName,
-    required this.shopName, 
+    required this.shopName,
     required this.isNotepadMode,
     required this.globalSearchQuery,
     required this.searchController,
@@ -38,6 +39,8 @@ class TopNavBar extends StatefulWidget {
     required this.notificationCount,
     required this.cartListLength,
     required this.onTakeawayTap,
+    this.onDirectBillTap,
+    this.onGuestOrderTap,
     required this.onToggleView,
     required this.onSearchChanged,
     required this.onClearSearch,
@@ -46,196 +49,398 @@ class TopNavBar extends StatefulWidget {
     required this.onShowNotifications,
     required this.onLogout,
     required this.onOpenCartDrawer,
-    required this.onAddExpenseTap,
-    required this.onMasterKitchenTap,
+    this.onAddExpenseTap,
+    this.onMasterKitchenTap,
+    this.onAdminTap,
   });
 
-  @override
-  State<TopNavBar> createState() => _TopNavBarState();
-}
-
-class _TopNavBarState extends State<TopNavBar> with SingleTickerProviderStateMixin {
-  late AnimationController _syncController;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000));
-  }
-
-  @override
-  void dispose() {
-    _syncController.dispose();
-    super.dispose();
-  }
-
-  void _handleSync() {
-    _syncController.repeat();
-    widget.onSyncData();
-    Future.delayed(const Duration(milliseconds: 1500), () {
-      if (mounted) {
-        _syncController.stop();
-        _syncController.reset();
-      }
-    });
-  }
-
-  String _getInitials(String name) {
-    if (name.isEmpty) {
-      return 'POS';
+  void _openAdminScreen(BuildContext context) {
+    if (onAdminTap != null) {
+      onAdminTap!.call();
+      return;
     }
-    List<String> words = name.trim().split(RegExp(r'\s+'));
-    if (words.length == 1) {
-      return words[0].length <= 3 ? words[0].toUpperCase() : words[0].substring(0, 3).toUpperCase();
-    }
-    String initials = '';
-    for (int i = 0; i < words.length && i < 3; i++) {
-      if (words[i].isNotEmpty) {
-        initials += words[i][0];
-      }
-    }
-    return initials.toUpperCase();
-  }
-
-  Widget _buildDesktopChip({required String title, required IconData icon, required Color color, required VoidCallback onTap}) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        margin: const EdgeInsets.only(right: 12),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withValues(alpha: 0.15), width: 1.5)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, color: color, size: 18), const SizedBox(width: 8), Text(title, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 13, letterSpacing: 0.5))]),
-      ),
-    );
-  }
-
-  Widget _buildMobileActionNode({required Widget child, required Color color, required VoidCallback onTap, bool isOutlined = false}) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.all(8), 
-        decoration: BoxDecoration(color: isOutlined ? Colors.white : color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12), border: Border.all(color: isOutlined ? Colors.grey.shade300 : color.withValues(alpha: 0.2), width: 1.5)),
-        child: child,
-      ),
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const AdminDashboardScreen()),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarIconBrightness: Brightness.dark, statusBarColor: Colors.white));
-
-    String displayShopName = widget.shopName.isEmpty ? 'THE POS' : widget.shopName;
-
     return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(color: Colors.white, border: Border(bottom: BorderSide(color: Colors.grey.shade200, width: 1)), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 10, offset: const Offset(0, 4))]),
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: widget.isMobile ? 12 : 24, vertical: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+      color: const Color(0xFFF8FAFC),
+      child: Column(
+        children: [
+          // Row 1: Brand Avatar + Search + Bell
+          Row(
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF4318FF),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  shopName.isNotEmpty
+                      ? shopName
+                            .trim()
+                            .split(' ')
+                            .take(2)
+                            .map((w) => w.isNotEmpty ? w[0] : '')
+                            .join()
+                            .toUpperCase()
+                      : 'POS',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 40, height: 40,
-                    decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF4318FF), Color(0xFF868CFF)], begin: Alignment.topLeft, end: Alignment.bottomRight), shape: BoxShape.circle, boxShadow: [BoxShadow(color: Color(0x664318FF), blurRadius: 8, offset: Offset(0, 3))]),
-                    alignment: Alignment.center,
-                    child: Text(_getInitials(displayShopName), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1)),
+                  Row(
+                    children: [
+                      Text(
+                        shopName.toUpperCase(),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 14.5,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      const Icon(
+                        Icons.verified_rounded,
+                        size: 15,
+                        color: Color(0xFF05CD99),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Row(children: [Flexible(child: Text(displayShopName.toUpperCase(), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Color(0xFF1E293B), letterSpacing: -0.5), overflow: TextOverflow.ellipsis)), const SizedBox(width: 4), const Icon(Icons.verified, color: Color(0xFF05CD99), size: 16)]),
-                        Row(children: [Container(width: 6, height: 6, decoration: const BoxDecoration(color: Color(0xFF05CD99), shape: BoxShape.circle)), const SizedBox(width: 6), Flexible(child: Text('Online • ${widget.staffName.toUpperCase()}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B)), overflow: TextOverflow.ellipsis))])
-                      ]
+                  Text(
+                    '• Online • $staffName',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF05CD99),
                     ),
                   ),
-                  InkWell(
-                    onTap: widget.onShowNotifications, borderRadius: BorderRadius.circular(50),
-                    child: Stack(
-                      alignment: Alignment.center, 
-                      children: [
-                        const Padding(padding: EdgeInsets.all(6.0), child: Icon(Icons.notifications_none_rounded, size: 26, color: Color(0xFF1E293B))),
-                        if (widget.notificationCount > 0)
-                          Positioned(right: 2, top: 2, child: Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: const Color(0xFFEF4444), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)), child: Text('${widget.notificationCount}', style: const TextStyle(fontSize: 8, color: Colors.white, fontWeight: FontWeight.bold))))
-                      ]
-                    ),
-                  ),
-                  if (widget.isMobile) ...[
-                    const SizedBox(width: 8),
-                    InkWell(
-                        onTap: widget.onOpenCartDrawer, borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF4318FF), Color(0xFF868CFF)]), borderRadius: BorderRadius.circular(12)),
-                            child: Row(children: [const Icon(Icons.shopping_cart_outlined, color: Colors.white, size: 18), if (widget.cartListLength > 0) ...[const SizedBox(width: 6), Text('${widget.cartListLength}', style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w900))]])
-                        )
-                    )
-                  ],
                 ],
               ),
-              const SizedBox(height: 12),
-              Container(
-                height: 45,
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 10, offset: const Offset(0, 4))], border: Border.all(color: Colors.grey.shade200)),
-                child: TextField(
-                  controller: widget.searchController, onChanged: widget.onSearchChanged,
-                  decoration: InputDecoration(
-                    hintText: 'Search for tables, orders...', hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontWeight: FontWeight.bold), border: InputBorder.none,
-                    prefixIcon: const Icon(Icons.search, color: Color(0xFFF97316), size: 20),
-                    suffixIcon: widget.globalSearchQuery.isNotEmpty ? IconButton(icon: const Icon(Icons.close, size: 18, color: Colors.grey), onPressed: widget.onClearSearch) : const Icon(Icons.mic_none, color: Colors.grey, size: 20),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  )
-                )
-              ),
-              const SizedBox(height: 12),
-              if (!widget.isMobile) ...[
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _buildDesktopChip(title: 'TAKEAWAY', icon: Icons.shopping_bag_outlined, color: const Color(0xFFF97316), onTap: widget.onTakeawayTap),
-                      _buildDesktopChip(title: widget.isNotepadMode ? 'TABLES' : 'NOTEPAD', icon: widget.isNotepadMode ? Icons.table_restaurant : Icons.receipt_long, color: const Color(0xFF4318FF), onTap: widget.onToggleView),
-                      _buildDesktopChip(title: 'EXPENSE', icon: Icons.account_balance_wallet_outlined, color: const Color(0xFFEAB308), onTap: widget.onAddExpenseTap),
-                      _buildDesktopChip(title: 'MASTER KDS', icon: Icons.soup_kitchen, color: const Color(0xFFEF4444), onTap: widget.onMasterKitchenTap),
-                      _buildDesktopChip(title: 'ADMIN', icon: Icons.admin_panel_settings_outlined, color: const Color(0xFF1E293B), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const AdminDashboardScreen()))),
-                      _buildDesktopChip(title: 'SYNC', icon: Icons.sync, color: const Color(0xFF8B5CF6), onTap: _handleSync),
-                      _buildDesktopChip(title: 'LOGOUT', icon: Icons.power_settings_new, color: const Color(0xFFEF4444), onTap: widget.onLogout),
-                    ],
-                  )
-                )
-              ] else ...[
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _buildMobileActionNode(child: const Icon(Icons.shopping_bag_outlined, color: Color(0xFFF97316), size: 20), color: const Color(0xFFF97316), onTap: widget.onTakeawayTap),
-                      const SizedBox(width: 8),
-                      _buildMobileActionNode(child: Icon(widget.isNotepadMode ? Icons.table_restaurant : Icons.receipt_long, color: const Color(0xFF4318FF), size: 20), color: const Color(0xFF4318FF), onTap: widget.onToggleView),
-                      const SizedBox(width: 8),
-                      _buildMobileActionNode(child: const Icon(Icons.account_balance_wallet_outlined, color: Color(0xFFEAB308), size: 20), color: const Color(0xFFEAB308), onTap: widget.onAddExpenseTap),
-                      const SizedBox(width: 8),
-                      _buildMobileActionNode(child: const Icon(Icons.soup_kitchen, color: Color(0xFFEF4444), size: 20), color: const Color(0xFFEF4444), onTap: widget.onMasterKitchenTap),
-                      const SizedBox(width: 8),
-                      _buildMobileActionNode(child: const Icon(Icons.admin_panel_settings_outlined, color: Color(0xFF1E293B), size: 20), color: const Color(0xFF1E293B), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const AdminDashboardScreen())), isOutlined: true),
-                      const SizedBox(width: 8),
-                      _buildMobileActionNode(child: RotationTransition(turns: Tween(begin: 0.0, end: 1.0).animate(_syncController), child: const Icon(Icons.sync, color: Color(0xFF8B5CF6), size: 20)), color: const Color(0xFF8B5CF6), onTap: _handleSync, isOutlined: true),
-                      const SizedBox(width: 8),
-                      _buildMobileActionNode(child: const Icon(Icons.power_settings_new, color: Color(0xFFEF4444), size: 20), color: const Color(0xFFEF4444), onTap: widget.onLogout, isOutlined: true),
-                    ],
+              const SizedBox(width: 16),
+
+              if (!isMobile)
+                Expanded(
+                  child: SizedBox(
+                    height: 38,
+                    child: TextField(
+                      controller: searchController,
+                      onChanged: (v) => onSearchChanged(v),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Search for tables, orders...',
+                        hintStyle: const TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF94A3B8),
+                        ),
+                        prefixIcon: const Icon(
+                          Icons.search_rounded,
+                          size: 18,
+                          color: Color(0xFF64748B),
+                        ),
+                        suffixIcon: globalSearchQuery.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  size: 16,
+                                  color: Colors.grey,
+                                ),
+                                onPressed: onClearSearch,
+                              )
+                            : null,
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(color: Colors.grey.shade200),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(color: Colors.grey.shade200),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(
+                            color: Color(0xFF4318FF),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 )
+              else ...[
+                const Spacer(),
+                IconButton(
+                  onPressed: onToggleMobileSearch,
+                  icon: const Icon(
+                    Icons.search_rounded,
+                    color: Color(0xFF475569),
+                  ),
+                ),
               ],
+
+              const SizedBox(width: 8),
+
+              // Notification Bell
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  IconButton(
+                    onPressed: onShowNotifications,
+                    icon: const Icon(
+                      Icons.notifications_none_rounded,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                  if (notificationCount > 0)
+                    Positioned(
+                      right: 6,
+                      top: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEF4444),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '$notificationCount',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+
+              if (isMobile || MediaQuery.of(context).size.width < 1200)
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    IconButton(
+                      onPressed: onOpenCartDrawer,
+                      icon: const Icon(
+                        Icons.receipt_long_rounded,
+                        color: Color(0xFF4318FF),
+                      ),
+                    ),
+                    if (cartListLength > 0)
+                      Positioned(
+                        right: 6,
+                        top: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF05CD99),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '$cartListLength',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
             ],
           ),
+
+          if (isMobile && showMobileSearch) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 38,
+              child: TextField(
+                controller: searchController,
+                onChanged: (v) => onSearchChanged(v),
+                decoration: InputDecoration(
+                  hintText: 'Search for tables, orders...',
+                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                  filled: true,
+                  fillColor: Colors.white,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: Colors.grey.shade200),
+                  ),
+                ),
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 10),
+
+          // Row 2: Action Pills (TAKEAWAY | NOTEPAD/TABLES | EXPENSE | MASTER KDS | ADMIN | SYNC | LOGOUT)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _pillButton(
+                  icon: Icons.takeout_dining_outlined,
+                  label: 'TAKEAWAY',
+                  bgColor: const Color(0xFFFFF7ED),
+                  borderColor: const Color(0xFFFED7AA),
+                  textColor: const Color(0xFFEA580C),
+                  onTap: onTakeawayTap,
+                ),
+                const SizedBox(width: 8),
+                _pillButton(
+                  icon: Icons.receipt_long_rounded,
+                  label: 'DIRECT BILL',
+                  bgColor: const Color(0xFFECFDF5),
+                  borderColor: const Color(0xFFA7F3D0),
+                  textColor: const Color(0xFF059669),
+                  onTap: onDirectBillTap ?? onTakeawayTap,
+                ),
+                if (onGuestOrderTap != null) ...[
+                  const SizedBox(width: 8),
+                  _pillButton(
+                    icon: Icons.person_add_alt_1_outlined,
+                    label: 'GUEST ORDER',
+                    bgColor: const Color(0xFFF3E8FF),
+                    borderColor: const Color(0xFFD8B4FE),
+                    textColor: const Color(0xFF7E22CE),
+                    onTap: onGuestOrderTap!,
+                  ),
+                ],
+
+                const SizedBox(width: 8),
+                _pillButton(
+                  icon: isNotepadMode
+                      ? Icons.table_restaurant_outlined
+                      : Icons.edit_note_rounded,
+                  label: isNotepadMode ? 'TABLES' : 'NOTEPAD',
+                  bgColor: isNotepadMode
+                      ? const Color(0xFF4318FF)
+                      : const Color(0xFFEEF2FF),
+                  borderColor: const Color(0xFFC7D2FE),
+                  textColor: isNotepadMode
+                      ? Colors.white
+                      : const Color(0xFF4318FF),
+                  onTap: onToggleView,
+                ),
+                if (onAddExpenseTap != null) ...[
+                  const SizedBox(width: 8),
+                  _pillButton(
+                    icon: Icons.account_balance_wallet_outlined,
+                    label: 'EXPENSE',
+                    bgColor: const Color(0xFFFEFCE8),
+                    borderColor: const Color(0xFFFEF08A),
+                    textColor: const Color(0xFFCA8A04),
+                    onTap: onAddExpenseTap!,
+                  ),
+                ],
+                if (onMasterKitchenTap != null) ...[
+                  const SizedBox(width: 8),
+                  _pillButton(
+                    icon: Icons.soup_kitchen_outlined,
+                    label: 'MASTER KDS',
+                    bgColor: const Color(0xFFFDF2F8),
+                    borderColor: const Color(0xFFFBCFE8),
+                    textColor: const Color(0xFFDB2777),
+                    onTap: onMasterKitchenTap!,
+                  ),
+                ],
+                const SizedBox(width: 8),
+                _pillButton(
+                  icon: Icons.admin_panel_settings_outlined,
+                  label: 'ADMIN',
+                  bgColor: const Color(0xFFF1F5F9),
+                  borderColor: const Color(0xFFCBD5E1),
+                  textColor: const Color(0xFF0F172A),
+                  onTap: () => _openAdminScreen(context),
+                ),
+                const SizedBox(width: 8),
+                _pillButton(
+                  icon: Icons.sync_rounded,
+                  label: 'SYNC',
+                  bgColor: const Color(0xFFF0F9FF),
+                  borderColor: const Color(0xFFBAE6FD),
+                  textColor: const Color(0xFF0284C7),
+                  onTap: onSyncData,
+                ),
+                const SizedBox(width: 8),
+                _pillButton(
+                  icon: Icons.power_settings_new_rounded,
+                  label: 'LOGOUT',
+                  bgColor: const Color(0xFFFEF2F2),
+                  borderColor: const Color(0xFFFECACA),
+                  textColor: const Color(0xFFDC2626),
+                  onTap: onLogout,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pillButton({
+    required IconData icon,
+    required String label,
+    required Color bgColor,
+    required Color borderColor,
+    required Color textColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(9),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: borderColor),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: textColor),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: textColor,
+                fontWeight: FontWeight.w800,
+                fontSize: 11.5,
+                letterSpacing: 0.3,
+              ),
+            ),
+          ],
         ),
       ),
     );
