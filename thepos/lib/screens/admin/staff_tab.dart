@@ -17,14 +17,8 @@ class _StaffTabState extends State<StaffTab> {
   @override
   void initState() {
     super.initState();
-    _staffStream = _cds.client
-        .from('staff')
-        .stream(primaryKey: ['id'])
-        .order('id', ascending: true);
-    _kitchensStream = _cds.client
-        .from('kitchens')
-        .stream(primaryKey: ['id'])
-        .order('id', ascending: true);
+    _staffStream = _cds.streamStaff();
+    _kitchensStream = _cds.streamKitchens();
   }
 
   void _showToast(String msg, {Color color = const Color(0xFF1E293B)}) {

@@ -96,8 +96,11 @@ class _LiveOperationalTabState extends State<LiveOperationalTab> {
   }
 
   Future<void> _loadFilteredStats() async {
-    setState(() => _loadingStats = true);
     final (start, end) = _computeBounds();
+    final hasCached = _cds.getCachedAnalytics(startDate: start, endDate: end) != null;
+    if (!hasCached && mounted) {
+      setState(() => _loadingStats = true);
+    }
     final data = await _cds.fetchAnalytics(startDate: start, endDate: end);
     if (!mounted) return;
 

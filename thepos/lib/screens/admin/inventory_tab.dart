@@ -18,10 +18,7 @@ class _InventoryTabState extends State<InventoryTab> {
   @override
   void initState() {
     super.initState();
-    _inventoryStream = _cds.client
-        .from('inventory')
-        .stream(primaryKey: ['id'])
-        .order('id', ascending: false);
+    _inventoryStream = _cds.streamInventory();
   }
 
   @override

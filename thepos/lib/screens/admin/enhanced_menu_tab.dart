@@ -23,7 +23,7 @@ class _EnhancedMenuTabState extends State<EnhancedMenuTab> {
   void initState() {
     super.initState();
     _menuStream = _cds.streamMenu();
-    _kitchensStream = _cds.client.from('kitchens').stream(primaryKey: ['id']);
+    _kitchensStream = _cds.streamKitchens();
   }
 
   @override

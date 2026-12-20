@@ -110,41 +110,46 @@ class _KitchenKdsScreenState extends State<KitchenKdsScreen> {
     required String orderStatus,
     String? toastMsg,
   }) async {
-    try {
-      final total = _calculateOrderTotal(items);
-      await _cds.updateKitchenItemStatus(
-        orderId,
-        items,
-        itemIdx,
-        nextStatus,
-        total,
-        orderStatus,
-      );
-      if (toastMsg != null && mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
+    HapticFeedback.lightImpact();
+    final total = _calculateOrderTotal(items);
+    final future = _cds.updateKitchenItemStatus(
+      orderId,
+      items,
+      itemIdx,
+      nextStatus,
+      total,
+      orderStatus,
+    );
+    if (toastMsg != null && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              toastMsg,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            backgroundColor: const Color(0xFF1E293B),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(milliseconds: 900),
+          ),
+        );
+    }
+    unawaited(
+      future.then<void>(
+        (_) {},
+        onError: (Object e) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(
-                toastMsg,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              backgroundColor: const Color(0xFF1E293B),
+              content: Text('Update error: $e'),
+              backgroundColor: Colors.redAccent,
               behavior: SnackBarBehavior.floating,
-              duration: const Duration(seconds: 1),
             ),
           );
-      }
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Update error: $e'),
-          backgroundColor: Colors.redAccent,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
+        },
+      ),
+    );
   }
 
   bool _matchesSection(String kitchenName) {

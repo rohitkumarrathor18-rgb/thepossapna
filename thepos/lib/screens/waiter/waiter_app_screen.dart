@@ -156,20 +156,31 @@ class _WaiterAppScreenState extends State<WaiterAppScreen> {
 
   Future<void> _onTableTap(int physicalTableId, String tableName) async {
     try {
-      final result = await _cds.client
-          .from('table_sessions')
-          .select('id, session_label, physical_table_id, opened_at')
-          .eq('physical_table_id', physicalTableId)
-          .eq('status', 'OPEN')
-          .order('opened_at', ascending: true);
+      final cached = _cds.cachedOpenSessions;
+      List<Map<String, dynamic>> sessions = cached == null
+          ? <Map<String, dynamic>>[]
+          : cached
+              .where((s) =>
+                  int.tryParse((s['physical_table_id'] ?? '').toString()) == physicalTableId &&
+                  (s['status'] ?? 'OPEN').toString().toUpperCase() == 'OPEN')
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
 
-      if (!mounted) return;
+      if (sessions.isEmpty) {
+        final result = await _cds.client
+            .from('table_sessions')
+            .select('id, session_label, physical_table_id, opened_at')
+            .eq('physical_table_id', physicalTableId)
+            .eq('status', 'OPEN')
+            .order('opened_at', ascending: true);
 
-      final sessions = List<Map<String, dynamic>>.from(
-        (result as List).map((e) => Map<String, dynamic>.from(e)),
-      );
+        if (!mounted) return;
 
-      Map<String, dynamic>? chosen;
+        sessions = List<Map<String, dynamic>>.from(
+          (result as List).map((e) => Map<String, dynamic>.from(e)),
+        );
+      }
+Map<String, dynamic>? chosen;
 
       if (sessions.isEmpty) {
         chosen = await _cds.createTableSession(

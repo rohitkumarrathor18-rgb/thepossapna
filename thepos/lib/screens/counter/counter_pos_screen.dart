@@ -276,18 +276,30 @@ class _CounterPosScreenState extends State<CounterPosScreen> {
     _isSelectingTable = true;
 
     try {
-      final result = await _cds.client
-          .from('table_sessions')
-          .select('id, session_label, physical_table_id, session_type, opened_at')
-          .eq('physical_table_id', physicalTableId)
-          .eq('status', 'OPEN')
-          .order('opened_at', ascending: true);
+      final cached = _cds.cachedOpenSessions;
+      List<Map<String, dynamic>> sessions = cached == null
+          ? <Map<String, dynamic>>[]
+          : cached
+              .where((s) =>
+                  int.tryParse((s['physical_table_id'] ?? '').toString()) == physicalTableId &&
+                  (s['status'] ?? 'OPEN').toString().toUpperCase() == 'OPEN')
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
 
-      if (!mounted) return;
+      if (sessions.isEmpty) {
+        final result = await _cds.client
+            .from('table_sessions')
+            .select('id, session_label, physical_table_id, session_type, opened_at')
+            .eq('physical_table_id', physicalTableId)
+            .eq('status', 'OPEN')
+            .order('opened_at', ascending: true);
 
-      final sessions = (result as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-
-      Map? selectedSession;
+        if (!mounted) return;
+        sessions = (result as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      }
+Map? selectedSession;
 
       if (sessions.isEmpty) {
         selectedSession = await _cds.createTableSession(
@@ -495,13 +507,17 @@ class _CounterPosScreenState extends State<CounterPosScreen> {
     }
   }
 
-  void _playAlert(String soundFileName) async {
-    try {
-      final player = AudioPlayer();
-      await player.play(AssetSource(soundFileName));
-    } catch (e) {
-      debugPrint("Audio Play Error: $e");
-    }
+  final AudioPlayer _sfxPlayer = AudioPlayer();
+
+  void _playAlert(String soundFileName) {
+    unawaited(
+      _sfxPlayer
+          .stop()
+          .then((_) => _sfxPlayer.play(AssetSource(soundFileName)))
+          .catchError((Object e) {
+            debugPrint("Audio Play Error: $e");
+          }),
+    );
   }
 
   void _logout() async {

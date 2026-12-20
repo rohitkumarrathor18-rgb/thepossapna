@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 // ignore: unused_import
 import 'services/notification_service.dart';
+import 'services/database_service.dart';
 import 'screens/splash_screen.dart';
 import 'screens/counter/counter_pos_screen.dart';
 import 'screens/kitchen_kds_screen.dart' as kds;
@@ -30,6 +31,7 @@ void main() async {
       url: 'https://knhaaawevszvjynympde.supabase.co',
       publishableKey: 'sb_publishable_O_fpelPsUcVIsz30Iw0g6Q_l7GjEmby',
     );
+    CDSEngine.instance.warmUp();
     final prefs = await SharedPreferences.getInstance();
     final String? savedRole = prefs.getString('saved_role');
     runApp(ThePosSystemApp(savedRole: savedRole));

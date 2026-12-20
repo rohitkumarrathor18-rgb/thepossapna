@@ -392,12 +392,17 @@ class _AdvancedGraphScreenState extends State<AdvancedGraphScreen> {
   }
 
   Future<void> _fetchReport() async {
-    setState(() {
-      _isLoading = true;
+    final (start, end) = _computeBounds();
+    final hasCached = _cds.getCachedAnalytics(startDate: start, endDate: end) != null;
+    if (!hasCached) {
+      setState(() {
+        _isLoading = true;
+        _showingFallbackAll = false;
+      });
+    } else {
       _showingFallbackAll = false;
-    });
+    }
     try {
-      final (start, end) = _computeBounds();
       final data = await _cds.fetchAnalytics(
         startDate: start,
         endDate: end,

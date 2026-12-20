@@ -4,7 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class CDSEngine {
-  CDSEngine._();
+  CDSEngine._() {
+    _openSessionsHub.transform = _applySessionOverlay;
+    _activeOrdersHub.transform = _applyOrderOverlay;
+  }
   static final CDSEngine instance = CDSEngine._();
 
   SupabaseClient get client => Supabase.instance.client;
@@ -109,32 +112,29 @@ class CDSEngine {
     List<int>? orderIds,
   }) {
     _cacheSyncToken++;
-    final idSet = (orderIds ?? const <int>[]).toSet();
-
-    final currentOrders = _activeOrdersHub.latest;
-    if (currentOrders != null) {
-      final filteredOrders = currentOrders.where((o) {
-        final oid = int.tryParse((o['id'] ?? '').toString());
-        if (oid != null && idSet.contains(oid)) return false;
-        if (sessionId != null &&
-            sessionId.isNotEmpty &&
-            o['session_id']?.toString() == sessionId) {
-          return false;
-        }
-        return true;
-      }).toList();
-      _activeOrdersHub.pushLocal(filteredOrders);
+    final ids = orderIds ?? const <int>[];
+    for (final id in ids) {
+      _evictedOrderIds.add(id);
+      _pendingOrderPatches.remove(id);
+      _pendingAddedOrders.remove(id);
     }
-
     if (sessionId != null && sessionId.isNotEmpty) {
-      final currentSessions = _openSessionsHub.latest;
-      if (currentSessions != null) {
-        final filteredSessions = currentSessions
-            .where((s) => s['id']?.toString() != sessionId)
-            .toList();
-        _openSessionsHub.pushLocal(filteredSessions);
-      }
+      _evictedSessionIds.add(sessionId);
+      _pendingAddedOrders.removeWhere(
+        (_, v) => v['session_id']?.toString() == sessionId,
+      );
     }
+    _activeOrdersHub.reemit();
+    _openSessionsHub.reemit();
+
+    Future.delayed(const Duration(seconds: 5), () {
+      for (final id in ids) {
+        _evictedOrderIds.remove(id);
+      }
+      if (sessionId != null && sessionId.isNotEmpty) {
+        _evictedSessionIds.remove(sessionId);
+      }
+    });
   }
 
   Future<void> refreshActiveCaches() async {
@@ -184,6 +184,143 @@ class CDSEngine {
 
   List<Map<String, dynamic>>? get cachedAddons => _addonsHub.latest;
   Stream<List<Map<String, dynamic>>> streamCategoryAddons() => _addonsHub.stream;
+
+  late final _CachedStreamHub<List<Map<String, dynamic>>> _kitchensHub =
+      _CachedStreamHub<List<Map<String, dynamic>>>(
+    () => client
+        .from('kitchens')
+        .stream(primaryKey: ['id'])
+        .order('id', ascending: true)
+        .map((rows) => rows.map((e) => Map<String, dynamic>.from(e)).toList()),
+  );
+
+  late final _CachedStreamHub<List<Map<String, dynamic>>> _staffHub =
+      _CachedStreamHub<List<Map<String, dynamic>>>(
+    () => client
+        .from('staff')
+        .stream(primaryKey: ['id'])
+        .order('id', ascending: true)
+        .map((rows) => rows.map((e) => Map<String, dynamic>.from(e)).toList()),
+  );
+
+  late final _CachedStreamHub<List<Map<String, dynamic>>> _inventoryHub =
+      _CachedStreamHub<List<Map<String, dynamic>>>(
+    () => client
+        .from('inventory')
+        .stream(primaryKey: ['id'])
+        .order('id', ascending: false)
+        .map((rows) => rows.map((e) => Map<String, dynamic>.from(e)).toList()),
+  );
+
+  List<Map<String, dynamic>>? get cachedAddons => _addonsHub.latest;
+  List<Map<String, dynamic>>? get cachedKitchens => _kitchensHub.latest;
+  List<Map<String, dynamic>>? get cachedStaff => _staffHub.latest;
+  List<Map<String, dynamic>>? get cachedInventory => _inventoryHub.latest;
+
+  Stream<List<Map<String, dynamic>>> streamKitchens() => _kitchensHub.stream;
+  Stream<List<Map<String, dynamic>>> streamStaff() => _staffHub.stream;
+  Stream<List<Map<String, dynamic>>> streamInventory() => _inventoryHub.stream;
+
+  final Map<int, Map<String, dynamic>> _pendingOrderPatches = {};
+  final Map<int, int> _pendingOrderVersions = {};
+  final Map<int, Map<String, dynamic>> _pendingAddedOrders = {};
+  final Set<int> _evictedOrderIds = {};
+  final Set<String> _evictedSessionIds = {};
+  final Map<int, Future<void>> _orderWriteQueue = {};
+  final Map<String, Map<String, dynamic>> _analyticsCache = {};
+  final Map<String, DateTime> _analyticsCacheTime = {};
+  bool _warmedUp = false;
+
+  void warmUp() {
+    if (_warmedUp) return;
+    _warmedUp = true;
+    _zonesHub._ensureStarted();
+    _tablesHub._ensureStarted();
+    _menuHub._ensureStarted();
+    _openSessionsHub._ensureStarted();
+    _activeOrdersHub._ensureStarted();
+    _addonsHub._ensureStarted();
+    _kitchensHub._ensureStarted();
+    _staffHub._ensureStarted();
+    _inventoryHub._ensureStarted();
+    _ensureWindowsSync();
+    unawaited(getShopSettings());
+    final now = DateTime.now();
+    unawaited(fetchAnalytics(
+      startDate: DateTime(now.year, now.month, now.day),
+      endDate: DateTime(now.year, now.month, now.day, 23, 59, 59),
+    ));
+  }
+
+  List<Map<String, dynamic>> _applySessionOverlay(
+    List<Map<String, dynamic>> rows,
+  ) {
+    if (_evictedSessionIds.isEmpty) return rows;
+    return rows
+        .where((s) => !_evictedSessionIds.contains(s['id']?.toString() ?? ''))
+        .toList();
+  }
+
+  List<Map<String, dynamic>> _applyOrderOverlay(
+    List<Map<String, dynamic>> rows,
+  ) {
+    final out = <Map<String, dynamic>>[];
+    final seenIds = <int>{};
+    for (final row in rows) {
+      final id = int.tryParse((row['id'] ?? '').toString());
+      final sid = row['session_id']?.toString() ?? '';
+      if (id != null && _evictedOrderIds.contains(id)) continue;
+      if (sid.isNotEmpty && _evictedSessionIds.contains(sid)) continue;
+      if (id != null) seenIds.add(id);
+      if (id != null && _pendingOrderPatches.containsKey(id)) {
+        out.add(Map<String, dynamic>.from(_pendingOrderPatches[id]!));
+      } else {
+        out.add(row);
+      }
+    }
+    if (_pendingAddedOrders.isNotEmpty) {
+      final added = <Map<String, dynamic>>[];
+      for (final entry in _pendingAddedOrders.entries) {
+        if (!seenIds.contains(entry.key)) {
+          final sid = entry.value['session_id']?.toString() ?? '';
+          if (sid.isEmpty || !_evictedSessionIds.contains(sid)) {
+            added.add(Map<String, dynamic>.from(entry.value));
+          }
+        }
+      }
+      if (added.isNotEmpty) return [...added, ...out];
+    }
+    return out;
+  }
+
+  Map<String, dynamic>? _findOrderRow(int orderId) {
+    if (_pendingOrderPatches.containsKey(orderId)) {
+      return Map<String, dynamic>.from(_pendingOrderPatches[orderId]!);
+    }
+    if (_pendingAddedOrders.containsKey(orderId)) {
+      return Map<String, dynamic>.from(_pendingAddedOrders[orderId]!);
+    }
+    final latest = _activeOrdersHub.latest;
+    if (latest != null) {
+      for (final r in latest) {
+        if (int.tryParse((r['id'] ?? '').toString()) == orderId) {
+          return Map<String, dynamic>.from(r);
+        }
+      }
+    }
+    return null;
+  }
+
+  String _analyticsKey(DateTime start, DateTime end) =>
+      '${start.year}-${start.month}-${start.day}_${end.year}-${end.month}-${end.day}';
+
+  Map<String, dynamic>? getCachedAnalytics({
+    required DateTime startDate,
+    required DateTime endDate,
+  }) {
+    final cached = _analyticsCache[_analyticsKey(startDate, endDate)];
+    return cached == null ? null : Map<String, dynamic>.from(cached);
+  }
 
   Future<void> updateZoneBooking({
     required int zoneId,
@@ -330,22 +467,42 @@ class CDSEngine {
         ? 'SERVED'
         : (allReady ? 'READY' : 'PENDING');
 
-    final res = await client
-        .from('orders')
-        .insert({
-          'session_id': sessionId.isEmpty ? null : sessionId,
-          'order_type': orderType,
-          'items_detail': safeItems,
-          'total_amount': computedTotal > 0 ? computedTotal : totalAmount,
-          'status': initialOrderStatus,
-          'staff_name': staffName,
-          'created_by': createdBy,
-          'created_at': DateTime.now().toUtc().toIso8601String(),
-        })
-        .select('id')
-        .single();
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final int finalAmount = computedTotal > 0 ? computedTotal : totalAmount;
+    final int tempId = -DateTime.now().microsecondsSinceEpoch;
+    final Map<String, dynamic> payload = {
+      'session_id': sessionId.isEmpty ? null : sessionId,
+      'order_type': orderType,
+      'items_detail': safeItems,
+      'total_amount': finalAmount,
+      'status': initialOrderStatus,
+      'staff_name': staffName,
+      'created_by': createdBy,
+      'created_at': nowIso,
+    };
 
-    return res['id'] as int;
+    _pendingAddedOrders[tempId] = {'id': tempId, ...payload};
+    _activeOrdersHub.reemit();
+
+    try {
+      final res = await client
+          .from('orders')
+          .insert(payload)
+          .select('id')
+          .single();
+      final int realId = res['id'] as int;
+      _pendingAddedOrders.remove(tempId);
+      _pendingAddedOrders[realId] = {'id': realId, ...payload};
+      _activeOrdersHub.reemit();
+      Future.delayed(const Duration(seconds: 3), () {
+        _pendingAddedOrders.remove(realId);
+      });
+      return realId;
+    } catch (e) {
+      _pendingAddedOrders.remove(tempId);
+      _activeOrdersHub.reemit();
+      rethrow;
+    }
   }
 
   Future updateKitchenItemStatus(
@@ -355,8 +512,15 @@ class CDSEngine {
     String nextStatus,
     int totalAmount,
     String currentOrderStatus,
-  ) async {
-    final updatedItems = _toMapList(items);
+  ) {
+    final baseRow = _findOrderRow(orderId);
+    final List sourceItems =
+        (baseRow != null &&
+                baseRow['items_detail'] is List &&
+                (baseRow['items_detail'] as List).length > idx)
+            ? (baseRow['items_detail'] as List)
+            : items;
+    final updatedItems = _toMapList(sourceItems);
 
     if (idx >= 0 && idx < updatedItems.length) {
       updatedItems[idx]['status'] = nextStatus;
@@ -371,8 +535,10 @@ class CDSEngine {
       }
     }
 
-    String derivedStatus = currentOrderStatus;
-    if (currentOrderStatus != 'BILL_REQUESTED') {
+    final String effectiveOrderStatus =
+        baseRow?['status']?.toString() ?? currentOrderStatus;
+    String derivedStatus = effectiveOrderStatus;
+    if (effectiveOrderStatus != 'BILL_REQUESTED') {
       final active =
           updatedItems.where((i) => i['status'] != 'CANCELLED').toList();
       if (active.isEmpty) {
@@ -390,14 +556,44 @@ class CDSEngine {
       }
     }
 
-    await client
-        .from('orders')
-        .update({
-          'items_detail': updatedItems,
-          'total_amount': exactOrderTotal,
-          'status': derivedStatus,
-        })
-        .eq('id', orderId);
+    final int myVersion = (_pendingOrderVersions[orderId] ?? 0) + 1;
+    _pendingOrderVersions[orderId] = myVersion;
+    if (baseRow != null) {
+      final nextRow = Map<String, dynamic>.from(baseRow);
+      nextRow['items_detail'] = updatedItems;
+      nextRow['total_amount'] = exactOrderTotal;
+      nextRow['status'] = derivedStatus;
+      _pendingOrderPatches[orderId] = nextRow;
+      _activeOrdersHub.reemit();
+    }
+
+    final prev = _orderWriteQueue[orderId] ?? Future<void>.value();
+    final next = prev.then<void>((_) {}, onError: (_) {}).then<void>((_) async {
+      try {
+        await client
+            .from('orders')
+            .update({
+              'items_detail': updatedItems,
+              'total_amount': exactOrderTotal,
+              'status': derivedStatus,
+            })
+            .eq('id', orderId);
+        Future.delayed(const Duration(milliseconds: 1200), () {
+          if (_pendingOrderVersions[orderId] == myVersion) {
+            _pendingOrderPatches.remove(orderId);
+            _activeOrdersHub.reemit();
+          }
+        });
+      } catch (e) {
+        if (_pendingOrderVersions[orderId] == myVersion) {
+          _pendingOrderPatches.remove(orderId);
+          _activeOrdersHub.reemit();
+        }
+        rethrow;
+      }
+    });
+    _orderWriteQueue[orderId] = next;
+    return next;
   }
 
   Future markTableDone(String tableName) async {
@@ -420,11 +616,12 @@ class CDSEngine {
     final nowIso = DateTime.now().toUtc().toIso8601String();
     final safeOrders = _toMapList(activeOrders);
     final List allItems = [];
-    final List orderIds = [];
+    final List<int> orderIds = [];
     int computedGrandTotal = 0;
 
     for (final o in safeOrders) {
-      orderIds.add(o['id'] as int);
+      final oid = int.tryParse((o['id'] ?? '').toString());
+      if (oid != null) orderIds.add(oid);
       for (final raw in (o['items_detail'] ?? [])) {
         final item = Map.from(raw as Map);
         if (item['status'] != 'CANCELLED') {
@@ -439,26 +636,40 @@ class CDSEngine {
     final int finalBill =
         computedGrandTotal > 0 ? computedGrandTotal : totalAmount;
 
-    await client.from('order_history').insert({
-      'session_id': sessionId,
-      'order_type': orderType,
-      'items_detail': allItems,
-      'total_amount': finalBill,
-      'payment_mode': paymentMode,
-      'settled_by': settledBy,
-      'created_at': nowIso,
-    });
+    _evictSessionFromLocalCache(sessionId: sessionId, orderIds: orderIds);
 
+    final List<Future<dynamic>> writes = [
+      client.from('order_history').insert({
+        'session_id': sessionId,
+        'order_type': orderType,
+        'items_detail': allItems,
+        'total_amount': finalBill,
+        'payment_mode': paymentMode,
+        'settled_by': settledBy,
+        'created_at': nowIso,
+      }),
+    ];
     if (orderIds.isNotEmpty) {
-      await client
-          .from('orders')
-          .update({'status': 'COMPLETED'})
-          .inFilter('id', orderIds);
+      writes.add(
+        client
+            .from('orders')
+            .update({'status': 'COMPLETED'})
+            .inFilter('id', orderIds),
+      );
+    }
+    if (sessionId != null && sessionId.isNotEmpty) {
+      writes.add(
+        client
+            .from('table_sessions')
+            .update({'status': 'CLOSED', 'closed_at': nowIso})
+            .eq('id', sessionId),
+      );
     }
 
-    if (sessionId != null && sessionId.isNotEmpty) {
-      await closeTableSession(sessionId);
-    }
+    await Future.wait(writes);
+    _analyticsCache.clear();
+    _analyticsCacheTime.clear();
+    unawaited(refreshActiveCaches());
   }
 
   Future<void> reopenSettledOrder(Map historyOrder) async {
@@ -606,7 +817,16 @@ class CDSEngine {
   Future fetchAnalytics({
     required DateTime startDate,
     required DateTime endDate,
+    bool forceRefresh = false,
   }) async {
+    final key = _analyticsKey(startDate, endDate);
+    if (!forceRefresh && _analyticsCache.containsKey(key)) {
+      final ts = _analyticsCacheTime[key];
+      if (ts != null && DateTime.now().difference(ts).inSeconds < 20) {
+        return Map<String, dynamic>.from(_analyticsCache[key]!);
+      }
+    }
+
     final startIso = startDate.toUtc().toIso8601String();
     final endIso = endDate.toUtc().toIso8601String();
 
@@ -626,12 +846,18 @@ class CDSEngine {
             .order('created_at', ascending: false),
       ]);
 
-      return {
+      final payload = <String, dynamic>{
         'history': _toMapList(results[0]),
         'expenses': _toMapList(results[1]),
       };
+      _analyticsCache[key] = payload;
+      _analyticsCacheTime[key] = DateTime.now();
+      return Map<String, dynamic>.from(payload);
     } catch (e) {
       debugPrint('fetchAnalytics error: $e');
+      if (_analyticsCache.containsKey(key)) {
+        return Map<String, dynamic>.from(_analyticsCache[key]!);
+      }
       return {
         'history': [],
         'expenses': [],
@@ -644,12 +870,14 @@ class CDSEngine {
   // ==========================================
 
   Stream<List<Map<String, dynamic>>> streamAllOrdersForSession(String sessionId) {
-    return client
-        .from('orders')
-        .stream(primaryKey: ['id'])
-        .eq('session_id', sessionId)
-        .order('created_at', ascending: true)
-        .map((rows) => rows.map((e) => Map<String, dynamic>.from(e)).toList());
+    return streamActiveOrders().map((rows) {
+      final matched = rows
+          .where((o) => o['session_id']?.toString() == sessionId)
+          .toList();
+      matched.sort((a, b) =>
+          (a['created_at'] ?? '').toString().compareTo((b['created_at'] ?? '').toString()));
+      return matched;
+    });
   }
 
   Future<String?> transferTable(String currentTable, String newTableName) async {
@@ -859,9 +1087,16 @@ class CDSEngine {
     List items,
     int idx,
     int newQty,
-  ) async {
-    final updated = _toMapList(items);
-    if (idx < 0 || idx >= updated.length) return;
+  ) {
+    final baseRow = _findOrderRow(orderId);
+    final List sourceItems =
+        (baseRow != null &&
+                baseRow['items_detail'] is List &&
+                (baseRow['items_detail'] as List).length > idx)
+            ? (baseRow['items_detail'] as List)
+            : items;
+    final updated = _toMapList(sourceItems);
+    if (idx < 0 || idx >= updated.length) return Future<void>.value();
 
     if (newQty <= 0) {
       updated[idx]['status'] = 'CANCELLED';
@@ -870,17 +1105,58 @@ class CDSEngine {
     }
 
     int total = 0;
+    bool allCancelled = true;
     for (final i in updated) {
       if (i['status'] != 'CANCELLED') {
+        allCancelled = false;
         total += (int.tryParse(i['price'].toString()) ?? 0) *
             (int.tryParse(i['qty'].toString()) ?? 0);
       }
     }
 
-    await client
-        .from('orders')
-        .update({'items_detail': updated, 'total_amount': total})
-        .eq('id', orderId);
+    final int myVersion = (_pendingOrderVersions[orderId] ?? 0) + 1;
+    _pendingOrderVersions[orderId] = myVersion;
+    if (baseRow != null) {
+      final nextRow = Map<String, dynamic>.from(baseRow);
+      nextRow['items_detail'] = updated;
+      nextRow['total_amount'] = total;
+      if (allCancelled) nextRow['status'] = 'CANCELLED';
+      if (allCancelled) {
+        _evictedOrderIds.add(orderId);
+        _pendingOrderPatches.remove(orderId);
+      } else {
+        _pendingOrderPatches[orderId] = nextRow;
+      }
+      _activeOrdersHub.reemit();
+    }
+
+    final prev = _orderWriteQueue[orderId] ?? Future<void>.value();
+    final next = prev.then<void>((_) {}, onError: (_) {}).then<void>((_) async {
+      try {
+        final updateData = <String, dynamic>{
+          'items_detail': updated,
+          'total_amount': total,
+        };
+        if (allCancelled) updateData['status'] = 'CANCELLED';
+        await client.from('orders').update(updateData).eq('id', orderId);
+        Future.delayed(const Duration(milliseconds: 1200), () {
+          if (_pendingOrderVersions[orderId] == myVersion) {
+            _pendingOrderPatches.remove(orderId);
+            _evictedOrderIds.remove(orderId);
+            _activeOrdersHub.reemit();
+          }
+        });
+      } catch (e) {
+        if (_pendingOrderVersions[orderId] == myVersion) {
+          _pendingOrderPatches.remove(orderId);
+          _evictedOrderIds.remove(orderId);
+          _activeOrdersHub.reemit();
+        }
+        rethrow;
+      }
+    });
+    _orderWriteQueue[orderId] = next;
+    return next;
   }
 
   Future cancelOrderItem(
@@ -969,12 +1245,16 @@ class CDSEngine {
 
 class _CachedStreamHub<T> {
   final Stream<T> Function() _factory;
+  T Function(T)? transform;
   StreamSubscription<T>? _sub;
   final StreamController<T> _controller = StreamController<T>.broadcast();
+  T? _rawLatest;
   T? latest;
   bool _started = false;
 
   _CachedStreamHub(this._factory);
+
+  T _apply(T data) => transform != null ? transform!(data) : data;
 
   void _ensureStarted() {
     if (_started) return;
@@ -982,10 +1262,22 @@ class _CachedStreamHub<T> {
     _connect();
   }
 
-  void pushLocal(T data) {
-    latest = data;
+  void reemit() {
+    final raw = _rawLatest;
+    if (raw == null) return;
+    final out = _apply(raw);
+    latest = out;
     if (!_controller.isClosed) {
-      _controller.add(data);
+      _controller.add(out);
+    }
+  }
+
+  void pushLocal(T data) {
+    _rawLatest = data;
+    final out = _apply(data);
+    latest = out;
+    if (!_controller.isClosed) {
+      _controller.add(out);
     }
   }
 
@@ -993,9 +1285,11 @@ class _CachedStreamHub<T> {
     _sub?.cancel();
     _sub = _factory().listen(
       (data) {
-        latest = data;
+        _rawLatest = data;
+        final out = _apply(data);
+        latest = out;
         if (!_controller.isClosed) {
-          _controller.add(data);
+          _controller.add(out);
         }
       },
       onError: (Object err, StackTrace st) {
