@@ -44,7 +44,7 @@ window.QrCart = (() => {
       .map((entry, idx) => {
         const addonNames = entry.addons.map((a) => `+${a.name} (+₹${a.price})`).join(" • ");
         const sub = [entry.note, addonNames].filter(Boolean).join(" • ");
-        const hasAddons = window.QrMenu.getAddonsForItem(state, entry.item).length > 0;
+        const hasAddons = (entry.item.allow_addons === true || entry.addons.length > 0) && window.QrMenu.getAddonsForItem(state, entry.item).length > 0;
         const addonLabel = entry.addons.length ? `Edit Add-on (${entry.addons.length})` : "+ Add-on";
         return `
           <div class="cart-row">
