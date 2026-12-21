@@ -15,7 +15,8 @@
     myOrders: [],
     deviceId: "",
     deviceInfo: "",
-    isScanUnlocked: false
+    isScanUnlocked: false,
+    tableStatusMap: { running: {}, pending: {} }
   };
 
   function showToast(msg) {
@@ -55,11 +56,23 @@
     }
   }
 
+  async function refreshTableStatuses() {
+    try {
+      state.tableStatusMap = await window.QrApi.fetchTableStatuses();
+      if (!document.getElementById("table-first-screen").classList.contains("hidden")) {
+        renderTableGate();
+      }
+    } catch (e) {
+      console.warn("Table status refresh error:", e);
+    }
+  }
+
   function openTableFirstGate() {
     document.getElementById("main-app").classList.add("hidden");
     document.getElementById("table-first-screen").classList.remove("hidden");
     document.getElementById("table-gate-shop").textContent = state.shopName;
     renderTableGate();
+    refreshTableStatuses();
   }
 
   function enterMenuView() {
@@ -75,6 +88,36 @@
       zTabs.classList.add("hidden");
     }
 
+    const grid = document.getElementById("gate-table-grid");
+    let legend = document.getElementById("gate-status-legend");
+    if (!legend && grid && grid.parentNode) {
+      legend = document.createElement("div");
+      legend.id = "gate-status-legend";
+      legend.className = "table-legend";
+      grid.parentNode.insertBefore(legend, grid);
+    }
+    if (legend) {
+      legend.innerHTML = `
+        <span class="legend-item"><i class="tbl-dot dot-free"></i>Free</span>
+        <span class="legend-item"><i class="tbl-dot dot-running"></i>Running</span>
+        <span class="legend-item"><i class="tbl-dot dot-pending"></i>QR Pending</span>
+        <span class="legend-item"><i class="tbl-dot dot-mine"></i>Your Table</span>
+      `;
+    }
+
+    const myActiveTableIds = new Set(
+      (state.myOrders || [])
+        .filter((o) => {
+          const st = String(o.status || "").toUpperCase();
+          const live = String(o._live_stage || "").toUpperCase();
+          return o.physical_table_id != null && st !== "REJECTED" && live !== "SERVED";
+        })
+        .map((o) => String(o.physical_table_id))
+    );
+
+    const runningMap = (state.tableStatusMap && state.tableStatusMap.running) || {};
+    const pendingMap = (state.tableStatusMap && state.tableStatusMap.pending) || {};
+
     const allTables = [...state.tables].sort((a, b) =>
       String(a.table_name || "").localeCompare(String(b.table_name || ""), undefined, {
         numeric: true,
@@ -82,14 +125,40 @@
       })
     );
 
-    const grid = document.getElementById("gate-table-grid");
     grid.innerHTML = allTables
       .map((t) => {
+        const tid = String(t.id);
         const isSel =
           state.orderMode === "DINE_IN" &&
           state.selectedTable &&
-          String(state.selectedTable.id) === String(t.id);
-        return `<button class="table-btn ${isSel ? "selected" : ""}" data-gtid="${t.id}" type="button">${window.QrMenu.escapeHtml(t.table_name)}</button>`;
+          String(state.selectedTable.id) === tid;
+        const isMine = myActiveTableIds.has(tid);
+        const isRunning = Boolean(runningMap[tid]);
+        const isPending = Boolean(pendingMap[tid]);
+
+        let statusClass = "is-free";
+        let dotClass = "dot-free";
+        let statusLabel = "Free";
+
+        if (isMine) {
+          statusClass = "is-mine";
+          dotClass = "dot-mine";
+          statusLabel = isPending ? "Your Order" : "Your Table";
+        } else if (isRunning) {
+          statusClass = "is-running";
+          dotClass = "dot-running";
+          statusLabel = "Running";
+        } else if (isPending) {
+          statusClass = "is-pending";
+          dotClass = "dot-pending";
+          statusLabel = "QR Pending";
+        }
+
+        return `
+          <button class="table-btn ${statusClass} ${isSel ? "selected" : ""}" data-gtid="${t.id}" type="button">
+            <span class="tbl-name">${window.QrMenu.escapeHtml(t.table_name)}</span>
+            <span class="tbl-status"><i class="tbl-dot ${dotClass}"></i>${statusLabel}</span>
+          </button>`;
       })
       .join("");
 
@@ -97,10 +166,12 @@
       b.onclick = () => {
         const tbl = state.tables.find((t) => String(t.id) === b.dataset.gtid);
         if (!tbl) return;
+        const tid = String(tbl.id);
+        const isRunning = Boolean(runningMap[tid]);
         state.orderMode = "DINE_IN";
         state.selectedTable = tbl;
         enterMenuView();
-        showToast(`${tbl.table_name} selected`);
+        showToast(isRunning ? `${tbl.table_name} selected (Running)` : `${tbl.table_name} selected`);
       };
     });
   }
@@ -286,7 +357,13 @@
       document.title = `${state.shopName} • Order Menu`;
       document.getElementById("loading-state").classList.add("hidden");
 
-      await refreshTrackerOrders();
+      await Promise.all([refreshTrackerOrders(), refreshTableStatuses()]);
+      window.QrApi.subscribeTableStatuses(() => refreshTableStatuses());
+      setInterval(() => {
+        if (!document.getElementById("table-first-screen").classList.contains("hidden")) {
+          refreshTableStatuses();
+        }
+      }, 10000);
       openTableFirstGate();
     } catch (e) {
       document.getElementById("main-app").classList.remove("hidden");
