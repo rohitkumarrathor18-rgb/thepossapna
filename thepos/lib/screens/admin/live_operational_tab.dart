@@ -585,6 +585,171 @@ class _LiveOperationalTabState extends State<LiveOperationalTab> {
 
     showDialog(
       context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                '$orderType  •  #${order['id'] ?? ''}',
+                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close),
+              onPressed: () => Navigator.pop(ctx),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Mode: $paymentMode  |  $formattedTime',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+                const Divider(height: 20),
+                if (items.isEmpty)
+                  const Text('No items recorded.',
+                      style: TextStyle(color: Color(0xFF64748B)))
+                else
+                  ...items.map((it) {
+                    final name = (it['item_name'] ?? 'Item').toString();
+                    final qty = int.tryParse(it['qty']?.toString() ?? '1') ?? 1;
+                    final price =
+                        int.tryParse(it['price']?.toString() ?? '0') ?? 0;
+                    final status = (it['status'] ?? 'SERVED').toString();
+                    final isCancelled = status == 'CANCELLED';
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '$name  ×$qty',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    decoration: isCancelled
+                                        ? TextDecoration.lineThrough
+                                        : null,
+                                    color: isCancelled
+                                        ? Colors.red
+                                        : const Color(0xFF1E293B),
+                                  ),
+                                ),
+                                Text(
+                                  'Status: $status',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: isCancelled
+                                        ? Colors.red
+                                        : const Color(0xFF64748B),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            isCancelled ? '₹0' : '₹${qty * price}',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                const Divider(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Bill Total',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w900, fontSize: 15)),
+                    Text(
+                      '₹$total',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                        color: Color(0xFF4318FF),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+          if (!isActiveSession)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.orange.shade800,
+                side: BorderSide(color: Colors.orange.shade400),
+              ),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _confirmAndReopenOrder(order);
+              },
+              icon: const Icon(Icons.restore_rounded, size: 18),
+              label: const Text('Reopen'),
+            ),
+          if (!isActiveSession)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF4318FF),
+                side: const BorderSide(color: Color(0xFFC7D2FE)),
+              ),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _showEditPaymentModeDialog(order);
+              },
+              icon: const Icon(Icons.edit_note_rounded, size: 18),
+              label: const Text('Fix Mode'),
+            ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF4318FF),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _printAdminReceipt(order, isActiveSession: isActiveSession);
+            },
+            icon: const Icon(Icons.print, size: 18),
+            label: const Text('Print Receipt'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showActiveDrilldownDialog({
+    required String title,
+    required List orders,
+  }) {
+    final Map<String, List> byGroup = {};
+    for (final o in orders) {
+      final sId = (o['session_id'] ?? '').toString();
+      final oType = (o['order_type'] ?? 'Order').toString();
+      final key = sId.isNotEmpty ? sId : oType;
+      byGroup.putIfAbsent(key, () => []).add(o);
+    }
+
+    showDialog(
+      context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           backgroundColor: Colors.white,
@@ -658,7 +823,7 @@ class _LiveOperationalTabState extends State<LiveOperationalTab> {
                                   groupOrders: groupOrders,
                                   bill: bill,
                                 );
-                                if (closed) {
+                                if (closed && ctx.mounted) {
                                   setModalState(() {
                                     byGroup.remove(groupKey);
                                   });

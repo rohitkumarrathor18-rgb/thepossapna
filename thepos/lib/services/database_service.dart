@@ -212,7 +212,6 @@ class CDSEngine {
         .map((rows) => rows.map((e) => Map<String, dynamic>.from(e)).toList()),
   );
 
-  List<Map<String, dynamic>>? get cachedAddons => _addonsHub.latest;
   List<Map<String, dynamic>>? get cachedKitchens => _kitchensHub.latest;
   List<Map<String, dynamic>>? get cachedStaff => _staffHub.latest;
   List<Map<String, dynamic>>? get cachedInventory => _inventoryHub.latest;
