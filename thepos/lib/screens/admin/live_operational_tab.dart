@@ -28,6 +28,7 @@ class _LiveOperationalTabState extends State<LiveOperationalTab> {
   DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
 
   List _historyOrders = [];
+  List _expensesList = [];
   int _completedSales = 0;
   int _cashTotal = 0;
   int _onlineTotal = 0;
@@ -137,6 +138,7 @@ class _LiveOperationalTabState extends State<LiveOperationalTab> {
 
     setState(() {
       _historyOrders = rawHistory;
+      _expensesList = rawExpenses;
       _completedSales = sales;
       _cashTotal = cash;
       _onlineTotal = online;
@@ -985,6 +987,388 @@ class _LiveOperationalTabState extends State<LiveOperationalTab> {
     }
   }
 
+  String _formatExpenseDateTime(dynamic raw) {
+    final dt = DateTime.tryParse((raw ?? '').toString())?.toLocal();
+    if (dt == null) return '-';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final min = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}, $hour12:$min $ampm';
+  }
+
+  Future<Map<String, dynamic>?> _showEditExpenseDialog(Map<String, dynamic> exp) async {
+    String title = (exp['title'] ?? '').toString();
+    String amountStr = (exp['amount'] ?? '').toString();
+    String category = (exp['category'] ?? 'General').toString();
+    String merchant = (exp['merchant_name'] ?? '').toString();
+    bool saving = false;
+
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setDialogState) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Edit Expense', style: TextStyle(fontWeight: FontWeight.w900)),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    initialValue: title,
+                    decoration: const InputDecoration(
+                      labelText: 'Expense Title',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => title = v,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    initialValue: amountStr,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Amount (₹)',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => amountStr = v,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    initialValue: category,
+                    decoration: const InputDecoration(
+                      labelText: 'Category',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => category = v,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    initialValue: merchant,
+                    decoration: const InputDecoration(
+                      labelText: 'Merchant Name',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => merchant = v,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(dCtx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF4318FF),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final cleanTitle = title.trim();
+                      final parsedAmount = double.tryParse(amountStr.trim())?.round() ?? 0;
+                      final cleanCat = category.trim().isEmpty ? 'General' : category.trim();
+                      final cleanMerchant = merchant.trim().isEmpty ? 'General' : merchant.trim();
+
+                      if (cleanTitle.isEmpty || parsedAmount <= 0) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Valid title aur amount daalein'),
+                            backgroundColor: Colors.orange,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                        return;
+                      }
+
+                      setDialogState(() => saving = true);
+                      try {
+                        await _cds.updateExpense(
+                          id: exp['id'],
+                          title: cleanTitle,
+                          amount: parsedAmount,
+                          category: cleanCat,
+                          merchantName: cleanMerchant,
+                        );
+                        final updated = Map<String, dynamic>.from(exp);
+                        updated['title'] = cleanTitle;
+                        updated['amount'] = parsedAmount;
+                        updated['category'] = cleanCat;
+                        updated['merchant_name'] = cleanMerchant;
+                        if (dCtx.mounted) Navigator.pop(dCtx, updated);
+                      } catch (e) {
+                        if (dCtx.mounted) setDialogState(() => saving = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Update failed: $e'),
+                              backgroundColor: Colors.redAccent,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Save Changes'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showExpensesDetailDialog() {
+    final List items = List.from(_expensesList);
+    items.sort((a, b) => (b['created_at'] ?? '').toString().compareTo((a['created_at'] ?? '').toString()));
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          int totalAmt = 0;
+          final Map<String, int> byCategory = {};
+          for (final e in items) {
+            final amt = int.tryParse(e['amount']?.toString() ?? '0') ?? 0;
+            totalAmt += amt;
+            final cat = (e['category'] ?? 'General').toString().trim();
+            final key = cat.isEmpty ? 'General' : cat;
+            byCategory[key] = (byCategory[key] ?? 0) + amt;
+          }
+          final sortedCats = byCategory.entries.toList()
+            ..sort((a, b) => b.value.compareTo(a.value));
+
+          return AlertDialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    'Expenses (${items.length})',
+                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF2F2),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '₹$totalAmt',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 15,
+                      color: Color(0xFFEF4444),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 560,
+              child: items.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('Is selected period mein koi expense entry nahi mili.'),
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (sortedCats.isNotEmpty) ...[
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: sortedCats.map((entry) => Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
+                              child: Text(
+                                '${entry.key}: ₹${entry.value}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF334155),
+                                ),
+                              ),
+                            )).toList(),
+                          ),
+                          const SizedBox(height: 12),
+                          const Divider(height: 1),
+                        ],
+                        Flexible(
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            itemCount: items.length,
+                            separatorBuilder: (_, _) => const Divider(height: 1),
+                            itemBuilder: (_, idx) {
+                              final exp = items[idx];
+                              final title = (exp['title'] ?? 'Expense').toString();
+                              final amt = int.tryParse(exp['amount']?.toString() ?? '0') ?? 0;
+                              final cat = (exp['category'] ?? 'General').toString().trim();
+                              final merchant = (exp['merchant_name'] ?? '').toString().trim();
+                              final addedBy = (exp['added_by'] ?? 'Counter').toString().trim();
+                              final dtText = _formatExpenseDateTime(exp['created_at']);
+                              final expId = exp['id'];
+
+                              final metaParts = <String>[
+                                if (cat.isNotEmpty) cat,
+                                if (merchant.isNotEmpty) 'Merchant: $merchant',
+                                if (addedBy.isNotEmpty) 'By: $addedBy',
+                              ];
+
+                              return ListTile(
+                                contentPadding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                                leading: const CircleAvatar(
+                                  backgroundColor: Color(0xFFFEF2F2),
+                                  child: Icon(Icons.payments_outlined, color: Color(0xFFEF4444), size: 20),
+                                ),
+                                title: Text(
+                                  title,
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                                ),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      metaParts.join('  •  '),
+                                      style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      dtText,
+                                      style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                                    ),
+                                  ],
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '₹$amt',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 15,
+                                        color: Color(0xFFEF4444),
+                                      ),
+                                    ),
+                                    if (expId != null) ...[
+                                      const SizedBox(width: 4),
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.all(6),
+                                        constraints: const BoxConstraints(),
+                                        icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF4318FF)),
+                                        tooltip: 'Edit Expense',
+                                        onPressed: () async {
+                                          final updated = await _showEditExpenseDialog(
+                                            Map<String, dynamic>.from(exp as Map),
+                                          );
+                                          if (updated != null) {
+                                            if (ctx.mounted) {
+                                              setModalState(() {
+                                                items[idx] = updated;
+                                              });
+                                            }
+                                            _loadFilteredStats();
+                                            if (mounted) {
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                SnackBar(
+                                                  content: Text('Updated "${updated['title']}" (₹${updated['amount']})'),
+                                                  backgroundColor: const Color(0xFF05CD99),
+                                                  behavior: SnackBarBehavior.floating,
+                                                ),
+                                              );
+                                            }
+                                          }
+                                        },
+                                      ),
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.all(6),
+                                        constraints: const BoxConstraints(),
+                                        icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFEF4444)),
+                                        tooltip: 'Delete Expense',
+                                        onPressed: () async {
+                                          final ok = await showDialog<bool>(
+                                            context: context,
+                                            builder: (dCtx) => AlertDialog(
+                                              backgroundColor: Colors.white,
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                              title: const Text('Delete Expense?', style: TextStyle(fontWeight: FontWeight.w900)),
+                                              content: Text('"$title" (₹$amt) ko permanently delete karna hai?'),
+                                              actions: [
+                                                TextButton(onPressed: () => Navigator.pop(dCtx, false), child: const Text('Cancel')),
+                                                ElevatedButton(
+                                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
+                                                  onPressed: () => Navigator.pop(dCtx, true),
+                                                  child: const Text('Delete'),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (ok == true) {
+                                            try {
+                                              await _cds.deleteExpense(expId);
+                                              if (ctx.mounted) {
+                                                setModalState(() {
+                                                  items.removeAt(idx);
+                                                });
+                                              }
+                                              _loadFilteredStats();
+                                              if (mounted) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text('Deleted "$title" (₹$amt)'),
+                                                    backgroundColor: const Color(0xFFEF4444),
+                                                    behavior: SnackBarBehavior.floating,
+                                                  ),
+                                                );
+                                              }
+                                            } catch (e) {
+                                              if (mounted) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text('Delete failed: $e'),
+                                                    backgroundColor: Colors.redAccent,
+                                                    behavior: SnackBarBehavior.floating,
+                                                  ),
+                                                );
+                                              }
+                                            }
+                                          }
+                                        },
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return RefreshIndicator(
@@ -1131,9 +1515,9 @@ class _LiveOperationalTabState extends State<LiveOperationalTab> {
                       _StatCard(
                         title: 'Expenses & Running',
                         value: _loadingStats ? '...' : '₹$_expensesTotal',
-                        subtitle: 'Live floor bill: ₹$runningBillTotal',
+                        subtitle: 'Tap for ${_expensesList.length} expenses • Floor: ₹$runningBillTotal',
                         color: const Color(0xFF1E293B),
-                        onTap: _loadFilteredStats,
+                        onTap: _showExpensesDetailDialog,
                       ),
                     ],
                   );

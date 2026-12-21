@@ -848,6 +848,29 @@ class CDSEngine {
     _analyticsCache.clear();
     _analyticsCacheTime.clear();
   }
+  Future<void> updateExpense({
+    required dynamic id,
+    required String title,
+    required int amount,
+    String category = 'General',
+    String merchantName = '',
+  }) async {
+    await client.from('expenses').update({
+      'title': title,
+      'amount': amount,
+      'category': category,
+      'merchant_name': merchantName,
+    }).eq('id', id);
+    _analyticsCache.clear();
+    _analyticsCacheTime.clear();
+  }
+
+  Future<void> deleteExpense(dynamic id) async {
+    await client.from('expenses').delete().eq('id', id);
+    _analyticsCache.clear();
+    _analyticsCacheTime.clear();
+  }
+
 
   // ==========================================
   // 6. ANALYTICS (SALES & EXPENSES)
@@ -1059,6 +1082,149 @@ class CDSEngine {
         .neq('status', 'CANCELLED');
 
     return activeSessionId;
+  }
+
+  // ==========================================
+  // 8. UNIVERSAL QR ORDERING (COUNTER QUEUE)
+  // ==========================================
+
+  Stream<List<Map<String, dynamic>>> streamPendingQrOrders() {
+    return client
+        .from('qr_orders')
+        .stream(primaryKey: ['id'])
+        .eq('status', 'PENDING')
+        .order('created_at', ascending: true)
+        .map((rows) => rows.map((e) => Map<String, dynamic>.from(e)).toList());
+  }
+
+  Future<int> acceptQrOrder({
+    required Map<String, dynamic> qrOrder,
+    required String staffName,
+    int? overridePhysicalTableId,
+    String? overrideTableName,
+    bool isTakeawayOverride = false,
+  }) async {
+    final String custName = (qrOrder['customer_name'] ?? '').toString().trim();
+    final String custPhone = (qrOrder['customer_phone'] ?? '').toString().trim();
+    final String custNote = (qrOrder['customer_note'] ?? '').toString().trim();
+    final String rawTableName = (overrideTableName ?? qrOrder['table_name'] ?? 'Takeaway').toString().trim();
+
+    final bool isTakeaway = isTakeawayOverride ||
+        (overridePhysicalTableId == null &&
+            qrOrder['physical_table_id'] == null &&
+            rawTableName.toLowerCase().startsWith('takeaway'));
+
+    String sessionId = '';
+    String orderType = rawTableName;
+
+    if (isTakeaway) {
+      final infoParts = <String>[
+        if (custName.isNotEmpty) custName,
+        if (custPhone.isNotEmpty) custPhone,
+      ];
+      final session = await createTakeawaySession(
+        customerInfo: infoParts.isEmpty ? 'QR Takeaway' : infoParts.join(' • '),
+        openedBy: staffName,
+      );
+      sessionId = session['id'].toString();
+      orderType = (session['session_label'] ?? 'Takeaway').toString();
+    } else {
+      int? tableId = overridePhysicalTableId ??
+          int.tryParse((qrOrder['physical_table_id'] ?? '').toString());
+
+      if (tableId == null || tableId <= 0) {
+        final allTables = await client.from('tables').select('id, table_name');
+        final targetNorm = rawTableName.toLowerCase();
+        for (final t in (allTables as List)) {
+          final tName = (t['table_name'] ?? '').toString().trim().toLowerCase();
+          if (tName == targetNorm) {
+            tableId = int.tryParse((t['id'] ?? '').toString());
+            break;
+          }
+        }
+      }
+
+      if (tableId == null || tableId <= 0) {
+        throw Exception('Valid table select karein ya Takeaway choose karein.');
+      }
+
+      final session = await createTableSession(
+        physicalTableId: tableId,
+        openedBy: staffName,
+      );
+      sessionId = session['id'].toString();
+      orderType = (session['session_label'] ?? rawTableName).toString();
+    }
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final rawItems = List<dynamic>.from((qrOrder['items_detail'] as List?) ?? const []);
+    int computedTotal = 0;
+    final List<Map<String, dynamic>> formattedItems = [];
+
+    for (int i = 0; i < rawItems.length; i++) {
+      final item = Map<String, dynamic>.from(rawItems[i] as Map);
+      final int qty = int.tryParse((item['qty'] ?? '1').toString()) ?? 1;
+      final int price = int.tryParse((item['price'] ?? '0').toString()) ?? 0;
+      if (qty <= 0) continue;
+      computedTotal += qty * price;
+
+      final String kitchenName = (item['kitchen_name'] ?? 'General').toString().trim();
+      final bool isCounterItem = kitchenName == 'Counter';
+      final String baseNote = (item['note'] ?? '').toString().trim();
+      final List<String> noteParts = [
+        if (baseNote.isNotEmpty) baseNote,
+        if (i == 0 && custNote.isNotEmpty) 'Note: $custNote',
+      ];
+
+      formattedItems.add({
+        'uid': '${(DateTime.now().millisecondsSinceEpoch % 89000) + 10000 + i}',
+        'added_at': nowIso,
+        'item_name': (item['item_name'] ?? 'Item').toString(),
+        'price': price,
+        'qty': qty,
+        'kitchen_name': kitchenName.isEmpty ? 'General' : kitchenName,
+        'status': isCounterItem ? 'READY' : 'PENDING',
+        'is_parcel': isTakeaway || (item['is_parcel'] == true),
+        'src_device': 'QR_MENU',
+        'note': noteParts.join(' • '),
+      });
+    }
+
+    if (formattedItems.isEmpty) {
+      throw Exception('QR order mein koi valid item nahi mila.');
+    }
+
+    final int kotId = await createKOT(
+      sessionId: sessionId,
+      orderType: orderType,
+      items: formattedItems,
+      totalAmount: computedTotal,
+      staffName: staffName,
+      createdBy: '$staffName (QR)',
+      isFromCounter: false,
+    );
+
+    await client.from('qr_orders').update({
+      'status': 'ACCEPTED',
+      'pos_order_id': kotId,
+      'pos_session_id': sessionId,
+      'table_name': orderType,
+      'order_type': orderType,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', qrOrder['id']);
+
+    return kotId;
+  }
+
+  Future<void> rejectQrOrder({
+    required dynamic qrOrderId,
+    String reason = '',
+  }) async {
+    await client.from('qr_orders').update({
+      'status': 'REJECTED',
+      'reject_reason': reason.trim(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', qrOrderId);
   }
 
   Future createTakeawaySession({
