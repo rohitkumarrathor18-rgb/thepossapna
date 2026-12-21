@@ -69,40 +69,26 @@
   }
 
   function renderTableGate() {
-    const zoneNames = Array.from(
-      new Set([
-        ...state.zones.map((z) => z.zone_name),
-        ...state.tables.map((t) => t.zone_name)
-      ])
-    ).filter(Boolean);
-
-    if (!state.activeZone && zoneNames.length) state.activeZone = zoneNames[0];
-
     const zTabs = document.getElementById("gate-zone-tabs");
-    zTabs.innerHTML =
-      zoneNames.length > 1
-        ? zoneNames
-            .map(
-              (z) => `<button class="zone-chip ${state.activeZone === z ? "active" : ""}" data-gzone="${window.QrMenu.escapeHtml(z)}" type="button">${window.QrMenu.escapeHtml(z)}</button>`
-            )
-            .join("")
-        : "";
-    zTabs.querySelectorAll("[data-gzone]").forEach((b) => {
-      b.onclick = () => {
-        state.activeZone = b.dataset.gzone;
-        renderTableGate();
-      };
-    });
+    if (zTabs) {
+      zTabs.innerHTML = "";
+      zTabs.classList.add("hidden");
+    }
 
-    const visibleTables =
-      zoneNames.length > 1
-        ? state.tables.filter((t) => t.zone_name === state.activeZone)
-        : state.tables;
+    const allTables = [...state.tables].sort((a, b) =>
+      String(a.table_name || "").localeCompare(String(b.table_name || ""), undefined, {
+        numeric: true,
+        sensitivity: "base"
+      })
+    );
 
     const grid = document.getElementById("gate-table-grid");
-    grid.innerHTML = visibleTables
+    grid.innerHTML = allTables
       .map((t) => {
-        const isSel = state.orderMode === "DINE_IN" && state.selectedTable && String(state.selectedTable.id) === String(t.id);
+        const isSel =
+          state.orderMode === "DINE_IN" &&
+          state.selectedTable &&
+          String(state.selectedTable.id) === String(t.id);
         return `<button class="table-btn ${isSel ? "selected" : ""}" data-gtid="${t.id}" type="button">${window.QrMenu.escapeHtml(t.table_name)}</button>`;
       })
       .join("");
