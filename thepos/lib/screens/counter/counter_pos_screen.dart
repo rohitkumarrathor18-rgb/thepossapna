@@ -1,3 +1,5 @@
+import '../shared/addon_picker_dialog.dart';
+import 'qr_orders_panel.dart';
 // File: lib/screens/counter/counter_pos_screen.dart
 import 'dart:async';
 import 'dart:core';
@@ -3015,6 +3017,22 @@ Future<void> _openQuickNewOrderDialog() async {
     );
   }
 
+  Future<void> _pickCartAddons(int idx) async {
+    if (idx < 0 || idx >= _cartList.length) return;
+    final entry = Map<String, dynamic>.from(_cartList[idx] as Map);
+    final item = Map<String, dynamic>.from(entry['item'] as Map);
+    final updatedNote = await AddonPickerDialog.show(
+      context,
+      item: item,
+      currentNote: (entry['note'] ?? '').toString(),
+    );
+    if (updatedNote != null && mounted) {
+      setState(() {
+        _cartList[idx]['note'] = updatedNote;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -3068,6 +3086,7 @@ Future<void> _openQuickNewOrderDialog() async {
                       });
                     },
                     onAddCustom: () => _showCustomItemDialog(),
+                    onPickAddons: _pickCartAddons,
                     onEditNote: (idx) => _showNoteOnlyDialog(idx),
                     onEditPrice: (idx) => _showPriceOnlyDialog(idx),
                     onToggleParcel: (idx) => setState(() => _cartList[idx]['is_parcel'] = !(_cartList[idx]['is_parcel'] == true)),
@@ -3156,6 +3175,10 @@ Future<void> _openQuickNewOrderDialog() async {
                       MaterialPageRoute(builder: (context) => const kds.KitchenKdsScreen(isFromCounter: true)),
                     );
                   },
+                ),
+                QrOrdersLiveStrip(
+                  staffName: _staffName,
+                  shopName: _shopName,
                 ),
                 Expanded(
                   child: Row(
@@ -3334,6 +3357,7 @@ Future<void> _openQuickNewOrderDialog() async {
                               });
                             },
                             onAddCustom: () => _showCustomItemDialog(),
+                            onPickAddons: _pickCartAddons,
                             onEditNote: (idx) => _showNoteOnlyDialog(idx),
                             onEditPrice: (idx) => _showPriceOnlyDialog(idx),
                             onToggleParcel: (idx) => setState(() => _cartList[idx]['is_parcel'] = !(_cartList[idx]['is_parcel'] == true)),

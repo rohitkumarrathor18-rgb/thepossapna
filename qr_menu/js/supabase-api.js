@@ -1,0 +1,187 @@
+window.QrApi = (() => {
+  let client = null;
+
+  function init() {
+    const cfg = window.QR_CONFIG || {};
+    if (!cfg.SUPABASE_URL || cfg.SUPABASE_URL.includes("YOUR_SUPABASE")) {
+      throw new Error("Please configure SUPABASE_URL & SUPABASE_ANON_KEY in qr_menu/config.js");
+    }
+    client = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+    return client;
+  }
+
+  function isAddonCategory(rawCat) {
+    const norm = String(rawCat || "").toLowerCase().replace(/[\s\-_]+/g, "");
+    return norm === "addon" || norm === "addons" || norm.includes("addon");
+  }
+
+  async function fetchShopNameOnly() {
+    try {
+      const { data } = await client.from("shop_settings").select("*").limit(1);
+      const shop = (data && data[0]) || {};
+      return shop.shop_name || shop.name || window.QR_CONFIG.DEFAULT_SHOP_NAME;
+    } catch {
+      return window.QR_CONFIG.DEFAULT_SHOP_NAME;
+    }
+  }
+
+  async function fetchInitialData() {
+    const [settingsRes, zonesRes, tablesRes, menuRes, addonsRes] = await Promise.all([
+      client.from("shop_settings").select("*").limit(1),
+      client.from("zones").select("*").order("id", { ascending: true }),
+      client.from("tables").select("*").order("id", { ascending: true }),
+      client.from("menu_item").select("*").order("item_name", { ascending: true }),
+      client.from("category_addons").select("*")
+    ]);
+
+    if (menuRes.error) throw menuRes.error;
+    if (tablesRes.error) throw tablesRes.error;
+
+    const shop = (settingsRes.data && settingsRes.data[0]) || {};
+    const shopName = shop.shop_name || shop.name || window.QR_CONFIG.DEFAULT_SHOP_NAME;
+
+    const zones = (zonesRes.data || []).map((z) => ({
+      id: z.id,
+      zone_name: String(z.zone_name || "Main Hall").trim()
+    }));
+
+    const tables = (tablesRes.data || []).map((t) => ({
+      id: t.id,
+      table_name: String(t.table_name || `Table ${t.id}`).trim(),
+      zone_name: String(t.zone_name || (zones[0]?.zone_name || "Main Hall")).trim()
+    }));
+
+    const menuItems = [];
+    const globalAddonMap = {};
+
+    for (const m of menuRes.data || []) {
+      if (m.is_available === false) continue;
+      const itemName = String(m.item_name || m.name || "Item").trim();
+      const price = Number(m.price ?? m.item_price ?? m.rate ?? 0);
+      const category = String(m.category || m.category_name || "Menu").trim();
+      const kitchenName = String(m.kitchen_name || "General").trim();
+
+      if (isAddonCategory(category)) {
+        if (itemName) {
+          globalAddonMap[itemName.toLowerCase()] = { name: itemName, price };
+        }
+      } else {
+        menuItems.push({
+          id: m.id,
+          item_name: itemName,
+          price,
+          category,
+          kitchen_name: kitchenName
+        });
+      }
+    }
+
+    const addonsByCat = {};
+    for (const a of addonsRes.data || []) {
+      const cat = String(a.category || a.category_name || "").trim().toLowerCase();
+      const name = String(a.addon_name || a.name || a.title || "").trim();
+      const price = Number(a.price ?? a.addon_price ?? a.extra_price ?? 0);
+      if (!name) continue;
+      if (cat) {
+        if (!addonsByCat[cat]) addonsByCat[cat] = [];
+        addonsByCat[cat].push({ name, price });
+      }
+      if (!globalAddonMap[name.toLowerCase()]) {
+        globalAddonMap[name.toLowerCase()] = { name, price };
+      }
+    }
+
+    const globalAddons = Object.values(globalAddonMap).sort((a, b) =>
+      a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+    );
+
+    return { shopName, zones, tables, menuItems, addonsByCat, globalAddons };
+  }
+
+  async function submitQrOrder(payload) {
+    const { data, error } = await client
+      .from("qr_orders")
+      .insert(payload)
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  }
+
+  async function fetchDeviceOrders(deviceId, fallbackIds = []) {
+    const sinceIso = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
+    let rows = [];
+
+    if (deviceId) {
+      const { data, error } = await client
+        .from("qr_orders")
+        .select("*")
+        .eq("device_id", deviceId)
+        .gte("created_at", sinceIso)
+        .order("created_at", { ascending: false })
+        .limit(15);
+      if (!error && data) rows = data;
+    }
+
+    if (fallbackIds.length) {
+      const existingIds = new Set(rows.map((r) => String(r.id)));
+      const missing = fallbackIds.filter((id) => !existingIds.has(String(id)));
+      if (missing.length) {
+        const { data } = await client
+          .from("qr_orders")
+          .select("*")
+          .in("id", missing)
+          .order("created_at", { ascending: false });
+        if (data) rows = [...rows, ...data];
+      }
+    }
+
+    rows.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+    const posIds = rows
+      .filter((r) => r.status === "ACCEPTED" && r.pos_order_id)
+      .map((r) => r.pos_order_id);
+
+    if (posIds.length) {
+      try {
+        const { data: posRows } = await client
+          .from("orders")
+          .select("id, status, items_detail")
+          .in("id", posIds);
+        const byId = {};
+        for (const p of posRows || []) byId[String(p.id)] = p;
+        for (const r of rows) {
+          const p = byId[String(r.pos_order_id)];
+          if (p) {
+            const pItems = Array.isArray(p.items_detail) ? p.items_detail : [];
+            const active = pItems.filter((it) => it.status !== "CANCELLED");
+            if (active.length && active.every((it) => it.status === "SERVED")) {
+              r._live_stage = "SERVED";
+            } else if (active.length && active.every((it) => it.status === "READY" || it.status === "SERVED")) {
+              r._live_stage = "READY";
+            } else if (active.some((it) => it.status === "PREPARING" || it.status === "COOKING")) {
+              r._live_stage = "PREPARING";
+            } else if (p.status) {
+              r._live_stage = String(p.status).toUpperCase();
+            }
+          }
+        }
+      } catch {}
+    }
+
+    return rows;
+  }
+
+  function subscribeQrOrders(onUpdate) {
+    return client
+      .channel("qr_orders_live_customer")
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "qr_orders" },
+        (payload) => onUpdate(payload.new)
+      )
+      .subscribe();
+  }
+
+  return { init, fetchShopNameOnly, fetchInitialData, submitQrOrder, fetchDeviceOrders, subscribeQrOrders };
+})();

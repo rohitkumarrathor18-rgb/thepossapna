@@ -19,8 +19,22 @@ int calculateItemPrice(Map<String, dynamic> item, [String note = '']) {
   final int basePrice = int.tryParse(item['price']?.toString() ?? '0') ?? 0;
   int extraPrice = 0;
 
-  // Agar note mein 'jain' likha hai (capital ya small), toh automatic ₹10 add hoga
-  if (note.toLowerCase().contains('jain')) {
+  // Addon tags like "+Extra Cheese (+₹30)" ka price auto add karein
+  final addonPattern = RegExp(r'\+[^•\n]*?\(\+₹\s*(\d+)\s*\)');
+  for (final m in addonPattern.allMatches(note)) {
+    extraPrice += int.tryParse(m.group(1) ?? '0') ?? 0;
+  }
+  final remainingNote = note.replaceAll(addonPattern, '');
+
+  // Fallback for standalone "(+₹N)" tags
+  final extraPattern = RegExp(r'\(\+₹\s*(\d+)\s*\)');
+  for (final m in extraPattern.allMatches(remainingNote)) {
+    extraPrice += int.tryParse(m.group(1) ?? '0') ?? 0;
+  }
+  final plainNote = remainingNote.replaceAll(extraPattern, '');
+
+  // Plain free-text note mein 'jain' hone par automatic ₹10 add (addon tags se double charge nahi hoga)
+  if (plainNote.toLowerCase().contains('jain')) {
     extraPrice += 10;
   }
 

@@ -9,6 +9,7 @@ class WaiterCartBottomSheet extends StatelessWidget {
   final Function(int index, int newQty) onUpdateQty;
   final Function(int index) onToggleParcel;
   final Function(int index) onEditNote;
+  final ValueChanged<int>? onPickAddons;
   final VoidCallback onClearCart;
   final Function(int cartTotal) onSendKOT;
 
@@ -20,6 +21,7 @@ class WaiterCartBottomSheet extends StatelessWidget {
     required this.onUpdateQty,
     required this.onToggleParcel,
     required this.onEditNote,
+    this.onPickAddons,
     required this.onClearCart,
     required this.onSendKOT,
   });
@@ -190,6 +192,40 @@ class WaiterCartBottomSheet extends StatelessWidget {
                                 spacing: 6,
                                 runSpacing: 6,
                                 children: [
+                                  if (onPickAddons != null)
+                                    InkWell(
+                                      onTap: () => onPickAddons!(idx),
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFF3E8FF),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.add_circle_outline,
+                                              size: 13,
+                                              color: Color(0xFF7C3AED),
+                                            ),
+                                            SizedBox(width: 4),
+                                            Text(
+                                              'Add-on',
+                                              style: TextStyle(
+                                                color: Color(0xFF7C3AED),
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                   InkWell(
                                     onTap: () => onEditNote(idx),
                                     borderRadius: BorderRadius.circular(6),

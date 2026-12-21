@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Order Menu</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <!-- LOCK SCREEN: Shown when link is reopened directly without scanning QR -->
+  <section id="scan-lock-screen" class="fullscreen-gate hidden">
+    <div class="gate-card">
+      <div class="gate-icon">📷</div>
+      <h2 id="lock-shop-name">Sapna Juice Centre</h2>
+      <p class="gate-title">Dobara Order Karne Ke Liye QR Scan Karein</p>
+      <p class="gate-desc">
+        Yeh ordering link sirf live QR scan se chalta hai. Naya order dene ke liye apni table par laga QR code camera se dobara scan karein.
+      </p>
+      <div id="lock-device-pill" class="device-pill">Mobile Detected</div>
+      <div id="lock-orders-section" class="lock-orders hidden">
+        <div class="lock-orders-head">
+          <h4>Aapke Active / Recent Orders</h4>
+          <button id="btn-lock-refresh" class="mini-refresh" type="button">Refresh</button>
+        </div>
+        <div id="lock-orders-list" class="tracker-stack"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 1 GATE: Mandatory Table Selection right after QR Scan -->
+  <section id="table-first-screen" class="fullscreen-gate hidden">
+    <div class="gate-card gate-card-wide">
+      <div class="step-tag">STEP 1 OF 2</div>
+      <h2 id="table-gate-shop">Welcome</h2>
+      <p class="gate-desc">Menu dekhne se pehle apna Table number ya Takeaway select karein</p>
+
+      <div id="gate-zone-tabs" class="zone-tabs center-tabs"></div>
+      <div id="gate-table-grid" class="table-grid gate-grid"></div>
+
+      <div class="gate-divider"><span>OR</span></div>
+      <button id="btn-gate-takeaway" class="btn-outline full-width" type="button">
+        🛍️ Takeaway / Parcel Order
+      </button>
+
+      <button id="btn-gate-orders" class="btn-gold-soft full-width hidden" type="button">
+        View My Live Order Status (<span id="gate-order-count">0</span>)
+      </button>
+    </div>
+  </section>
+
+  <!-- MAIN MENU APP -->
+  <div id="main-app" class="hidden">
+    <header class="top-header">
+      <div class="brand-row">
+        <div>
+          <h1 id="shop-name">Loading Menu...</h1>
+          <p class="subtitle">Live Menu • Pay at Counter</p>
+        </div>
+        <div class="header-actions">
+          <button id="btn-table-pill" class="pill-btn" type="button">Select Table</button>
+          <button id="btn-tracker-pill" class="pill-btn tracker-pill hidden" type="button">
+            My Orders <span id="tracker-count" class="badge">0</span>
+          </button>
+        </div>
+      </div>
+      <div class="search-wrap">
+        <input id="search-input" type="search" placeholder="Search dosa, juice, shake, snacks..." autocomplete="off" />
+      </div>
+      <div id="category-tabs" class="category-tabs"></div>
+    </header>
+
+    <main class="menu-container">
+      <div id="loading-state" class="state-box">Loading live menu...</div>
+      <div id="error-state" class="state-box error hidden"></div>
+      <div id="menu-list" class="menu-grid"></div>
+    </main>
+
+    <div id="cart-bar" class="cart-bar hidden">
+      <div class="cart-bar-info">
+        <strong id="cart-bar-count">0 items</strong>
+        <span id="cart-bar-total">₹0</span>
+      </div>
+      <button id="btn-open-cart" class="btn-primary" type="button">View Cart →</button>
+    </div>
+  </div>
+
+  <!-- DOSA-ONLY Add-on / Customize Modal -->
+  <div id="addon-modal" class="modal-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet-header">
+        <div>
+          <h3 id="addon-item-name">Customize Dosa</h3>
+          <p id="addon-item-price" class="muted">₹0</p>
+        </div>
+        <button id="btn-close-addon" class="icon-close" type="button">✕</button>
+      </div>
+      <div id="addon-options" class="addon-options"></div>
+      <div class="field-group">
+        <label for="addon-item-note">Dosa Note (Optional)</label>
+        <input id="addon-item-note" type="text" placeholder="e.g., Crispy, less oil, extra sambhar..." />
+      </div>
+      <button id="btn-confirm-addon" class="btn-primary full-width" type="button">Add Dosa to Cart</button>
+    </div>
+  </div>
+
+  <!-- Cart & Checkout Modal -->
+  <div id="cart-modal" class="modal-backdrop hidden">
+    <div class="sheet sheet-tall">
+      <div class="sheet-header">
+        <h3>Confirm Your Order</h3>
+        <button id="btn-close-cart" class="icon-close" type="button">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="selected-table-banner">
+          <div>
+            <span class="muted">Selected Table / Mode</span>
+            <strong id="checkout-selected-label">Not selected</strong>
+          </div>
+          <button id="btn-change-table" class="mini-refresh" type="button">Change Table</button>
+        </div>
+
+        <div id="cart-items-list" class="cart-items-list"></div>
+
+        <div class="section-card">
+          <h4>Your Details (Optional)</h4>
+          <div class="two-col">
+            <input id="cust-name" type="text" placeholder="Your Name" />
+            <input id="cust-phone" type="tel" placeholder="Mobile Number" maxlength="12" />
+          </div>
+          <input id="cust-note" type="text" placeholder="Any cooking instruction..." class="mt-8" />
+        </div>
+      </div>
+
+      <div class="sheet-footer">
+        <div class="bill-row">
+          <span>Total Payable at Counter</span>
+          <strong id="checkout-total">₹0</strong>
+        </div>
+        <button id="btn-place-order" class="btn-primary full-width" type="button">
+          Send Order to Counter
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Order Status Tracker Modal -->
+  <div id="tracker-modal" class="modal-backdrop hidden">
+    <div class="sheet sheet-tall">
+      <div class="sheet-header">
+        <h3>Live Order Status</h3>
+        <button id="btn-close-tracker" class="icon-close" type="button">✕</button>
+      </div>
+      <div id="tracker-list" class="sheet-body"></div>
+      <div class="sheet-footer">
+        <button id="btn-order-more" class="btn-primary full-width" type="button">+ Order More Items</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="config.js"></script>
+  <script src="js/supabase-api.js"></script>
+  <script src="js/menu.js"></script>
+  <script src="js/cart.js"></script>
+  <script src="js/tracker.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

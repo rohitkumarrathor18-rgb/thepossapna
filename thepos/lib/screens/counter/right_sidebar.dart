@@ -21,6 +21,7 @@ class RightSidebar extends StatelessWidget {
   final VoidCallback onAddPack;
   final VoidCallback onAddCustom;
   final Function(int) onEditNote;
+  final void Function(int)? onPickAddons;
   final Function(int) onEditPrice;
   final Function(int) onToggleParcel;
   final Function(int) onRemoveCartItem;
@@ -56,6 +57,7 @@ class RightSidebar extends StatelessWidget {
     required this.onAddPack,
     required this.onAddCustom,
     required this.onEditNote,
+    this.onPickAddons,
     required this.onEditPrice,
     required this.onToggleParcel,
     required this.onRemoveCartItem,
@@ -1108,6 +1110,40 @@ class RightSidebar extends StatelessWidget {
                                       spacing: 8,
                                       runSpacing: 8,
                                       children: [
+                                        if (onPickAddons != null)
+                                          InkWell(
+                                            onTap: () => onPickAddons!(listIdx),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 6,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFF3E8FF),
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                              ),
+                                              child: const Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons.add_circle_outline,
+                                                    color: Color(0xFF7C3AED),
+                                                    size: 14,
+                                                  ),
+                                                  SizedBox(width: 4),
+                                                  Text(
+                                                    'Add-on',
+                                                    style: TextStyle(
+                                                      color: Color(0xFF7C3AED),
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.bold,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
                                         InkWell(
                                           onTap: () => onEditNote(listIdx),
                                           child: Container(

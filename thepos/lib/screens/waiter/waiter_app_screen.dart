@@ -1,3 +1,4 @@
+import '../shared/addon_picker_dialog.dart';
 // File: lib/screens/waiter/waiter_app_screen.dart
 import 'dart:async';
 import 'dart:math';
@@ -965,6 +966,23 @@ Map<String, dynamic>? chosen;
     }
   }
 
+  Future<void> _pickCartAddons(int idx, StateSetter sheetSetState) async {
+    if (idx < 0 || idx >= _cartList.length) return;
+    final entry = _cartList[idx];
+    final item = Map<String, dynamic>.from(entry['item'] as Map);
+    final updatedNote = await AddonPickerDialog.show(
+      context,
+      item: item,
+      currentNote: (entry['note'] ?? '').toString(),
+    );
+    if (updatedNote != null && mounted) {
+      setState(() {
+        _cartList[idx]['note'] = updatedNote;
+      });
+      sheetSetState(() {});
+    }
+  }
+
   void _openCartBottomSheet() {
     if (_selectedTable == null) {
       _showToast('Pehle table select karein', color: Colors.orange);
@@ -998,6 +1016,7 @@ Map<String, dynamic>? chosen;
               sheetSetState(() {});
             },
             onEditNote: (idx) => _editCartNote(idx, sheetSetState),
+            onPickAddons: (idx) => _pickCartAddons(idx, sheetSetState),
             onClearCart: () {
               setState(() => _cartList.clear());
               sheetSetState(() {});
