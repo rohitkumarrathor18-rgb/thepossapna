@@ -845,6 +845,8 @@ class CDSEngine {
       'added_by': addedBy,
       'created_at': DateTime.now().toUtc().toIso8601String(),
     });
+    _analyticsCache.clear();
+    _analyticsCacheTime.clear();
   }
 
   // ==========================================

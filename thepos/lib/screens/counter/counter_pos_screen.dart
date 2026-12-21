@@ -2215,14 +2215,27 @@ Future<void> _openQuickNewOrderDialog() async {
               ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
                 onPressed: () async {
-                  if (title.isNotEmpty && amountStr.isNotEmpty && merchantName.isNotEmpty) {
+                  final cleanTitle = title.trim();
+                  final parsedAmount = double.tryParse(amountStr.trim())?.round() ?? 0;
+                  final cleanMerchant = merchantName.trim().isEmpty ? 'General' : merchantName.trim();
+                  if (cleanTitle.isEmpty || parsedAmount <= 0) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Expense title aur valid amount daalein'),
+                        backgroundColor: Colors.orange,
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                    return;
+                  }
+                  if (cleanTitle.isNotEmpty && parsedAmount > 0) {
                     Navigator.pop(dialogContext);
                     try {
                       await _cds.addExpense(
-                        title: title,
-                        amount: int.tryParse(amountStr) ?? 0,
+                        title: cleanTitle,
+                        amount: parsedAmount,
                         category: category,
-                        merchantName: merchantName,
+                        merchantName: cleanMerchant,
                         addedBy: _staffName,
                       );
 
