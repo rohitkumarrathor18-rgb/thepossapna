@@ -192,7 +192,7 @@ class WaiterCartBottomSheet extends StatelessWidget {
                                 spacing: 6,
                                 runSpacing: 6,
                                 children: [
-                                  if (onPickAddons != null)
+                                  if (onPickAddons != null && (item['allow_addons'] == true || note.contains('(+₹')))
                                     InkWell(
                                       onTap: () => onPickAddons!(idx),
                                       borderRadius: BorderRadius.circular(6),

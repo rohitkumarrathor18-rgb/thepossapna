@@ -71,7 +71,8 @@ window.QrApi = (() => {
           item_name: itemName,
           price,
           category,
-          kitchen_name: kitchenName
+          kitchen_name: kitchenName,
+          allow_addons: m.allow_addons === true
         });
       }
     }

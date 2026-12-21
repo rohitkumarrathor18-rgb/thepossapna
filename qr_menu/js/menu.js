@@ -57,8 +57,8 @@ window.QrMenu = (() => {
 
     el.innerHTML = filtered
       .map((item) => {
-        const availableAddons = getAddonsForItem(state, item);
-        const autoPopupDosa = isDosaItem(item) && availableAddons.length > 0;
+        const availableAddons = item.allow_addons === true ? getAddonsForItem(state, item) : [];
+        const autoPopupDosa = item.allow_addons === true && isDosaItem(item) && availableAddons.length > 0;
         const totalQty = state.cart
           .filter((c) => c.item.id === item.id)
           .reduce((sum, c) => sum + c.qty, 0);
@@ -99,8 +99,8 @@ window.QrMenu = (() => {
       b.onclick = () => {
         const item = state.menuItems.find((i) => String(i.id) === b.dataset.add);
         if (!item) return;
-        const availableAddons = getAddonsForItem(state, item);
-        if (isDosaItem(item) && availableAddons.length > 0) {
+        const availableAddons = item.allow_addons === true ? getAddonsForItem(state, item) : [];
+        if (item.allow_addons === true && isDosaItem(item) && availableAddons.length > 0) {
           openAddonSheet(item, availableAddons, {}, handlers.onAddConfigured);
         } else {
           handlers.onQuickAdd(item);
@@ -112,6 +112,7 @@ window.QrMenu = (() => {
       b.onclick = () => {
         const item = state.menuItems.find((i) => String(i.id) === b.dataset.openAddon);
         if (!item) return;
+        if (item.allow_addons !== true) return;
         const availableAddons = getAddonsForItem(state, item);
         openAddonSheet(item, availableAddons, {}, handlers.onAddConfigured);
       };

@@ -1110,7 +1110,7 @@ class RightSidebar extends StatelessWidget {
                                       spacing: 8,
                                       runSpacing: 8,
                                       children: [
-                                        if (onPickAddons != null)
+                                        if (onPickAddons != null && (i['allow_addons'] == true || nNote.contains('(+₹')))
                                           InkWell(
                                             onTap: () => onPickAddons!(listIdx),
                                             child: Container(

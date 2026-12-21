@@ -77,6 +77,7 @@ class _EnhancedMenuTabState extends State<EnhancedMenuTab> {
     }
 
     bool isAvailable = existingItem?['is_available'] != false;
+    bool allowAddons = existingItem?['allow_addons'] == true;
 
     showDialog(
       context: context,
@@ -178,7 +179,37 @@ class _EnhancedMenuTabState extends State<EnhancedMenuTab> {
                     value: isAvailable,
                     onChanged: (v) => setStateSB(() => isAvailable = v),
                   ),
-                ],
+                                  const SizedBox(height: 12),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: allowAddons
+                            ? const Color(0xFFC4B5FD)
+                            : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    child: SwitchListTile(
+                      dense: true,
+                      value: allowAddons,
+                      activeThumbColor: const Color(0xFF7C3AED),
+                      title: const Text(
+                        'Allow Add-on Button',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF1E293B),
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'ON hone par Counter, Waiter aur QR menu par Add-on dikhega',
+                        style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                      ),
+                      onChanged: (v) => setStateSB(() => allowAddons = v),
+                    ),
+                  ),
+],
               ),
             ),
           ),
@@ -215,6 +246,7 @@ class _EnhancedMenuTabState extends State<EnhancedMenuTab> {
                     'category': cat,
                     'kitchen_name': selectedKitchen,
                     'is_available': isAvailable,
+                    'allow_addons': allowAddons,
                   };
 
                   if (isEdit) {
@@ -254,6 +286,22 @@ class _EnhancedMenuTabState extends State<EnhancedMenuTab> {
       _refreshMenuStream();
     } catch (e) {
       _showToast('Update failed: $e', color: Colors.red);
+    }
+  }
+
+  Future<void> _toggleAllowAddons(int id, bool currentVal) async {
+    try {
+      await _cds.client
+          .from('menu_item')
+          .update({'allow_addons': !currentVal})
+          .eq('id', id);
+      _refreshMenuStream();
+      _showToast(
+        !currentVal ? 'Add-on ON ✅' : 'Add-on OFF',
+        color: !currentVal ? const Color(0xFF7C3AED) : Colors.grey.shade700,
+      );
+    } catch (e) {
+      _showToast('Add-on update failed: $e', color: Colors.red);
     }
   }
 
@@ -631,6 +679,12 @@ class _EnhancedMenuTabState extends State<EnhancedMenuTab> {
                                 (item['kitchen_name'] ?? 'General').toString();
                             final bool isAvailable =
                                 item['is_available'] != false;
+                            final bool allowAddons =
+                                item['allow_addons'] == true;
+                            final bool isAddonCatItem = cat
+                                .toLowerCase()
+                                .replaceAll(RegExp(r'[\s\-_]+'), '')
+                                .contains('addon');
 
                             return Container(
                               padding: const EdgeInsets.symmetric(
@@ -686,6 +740,61 @@ class _EnhancedMenuTabState extends State<EnhancedMenuTab> {
                                               Colors.orange.shade800,
                                               Colors.orange.shade50,
                                             ),
+                                            if (!isAddonCatItem)
+                                              InkWell(
+                                                onTap: () =>
+                                                    _toggleAllowAddons(id, allowAddons),
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                child: Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                    horizontal: 8,
+                                                    vertical: 3,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: allowAddons
+                                                        ? const Color(0xFFF3E8FF)
+                                                        : const Color(0xFFF1F5F9),
+                                                    borderRadius:
+                                                        BorderRadius.circular(8),
+                                                    border: Border.all(
+                                                      color: allowAddons
+                                                          ? const Color(0xFFC4B5FD)
+                                                          : const Color(0xFFCBD5E1),
+                                                    ),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Icon(
+                                                        allowAddons
+                                                            ? Icons.check_circle_rounded
+                                                            : Icons.add_circle_outline_rounded,
+                                                        size: 12,
+                                                        color: allowAddons
+                                                            ? const Color(0xFF7C3AED)
+                                                            : const Color(0xFF64748B),
+                                                      ),
+                                                      const SizedBox(width: 4),
+                                                      Text(
+                                                        allowAddons
+                                                            ? 'Add-on ON'
+                                                            : 'Add-on OFF',
+                                                        style: TextStyle(
+                                                          fontSize: 11,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          color: allowAddons
+                                                              ? const Color(0xFF7C3AED)
+                                                              : const Color(0xFF64748B),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
                                           ],
                                         ),
                                       ],
