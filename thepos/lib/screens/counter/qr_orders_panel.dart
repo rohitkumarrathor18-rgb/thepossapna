@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/database_service.dart';
@@ -24,24 +25,132 @@ class QrOrdersLiveStrip extends StatefulWidget {
 
 class _QrOrdersLiveStripState extends State<QrOrdersLiveStrip> {
   final CDSEngine _cds = CDSEngine.instance;
-  late final Stream<JsonList> _qrStream;
-  final ValueNotifier<Set<String>> _handledIds = ValueNotifier<Set<String>>({});
+  final ValueNotifier<JsonList> _pendingOrders = ValueNotifier<JsonList>(const []);
+  final ValueNotifier<bool> _popupCompact = ValueNotifier<bool>(false);
+  final Set<String> _locallyRemovedIds = {};
   final Set<String> _knownOrderIds = {};
+
+  OverlayEntry? _floatingEntry;
+  StreamSubscription<JsonList>? _streamSub;
+  Timer? _pollTimer;
+  String? _loadError;
   bool _seeded = false;
 
   @override
   void initState() {
     super.initState();
-    _qrStream = _cds.streamPendingQrOrders();
+    _fetchPendingNow();
+    _streamSub = _cds.streamPendingQrOrders().listen(
+      (rows) => _applyIncomingRows(rows),
+      onError: (e) {
+        if (mounted) setState(() => _loadError = e.toString());
+      },
+    );
+    _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) => _fetchPendingNow());
   }
 
   @override
   void dispose() {
-    _handledIds.dispose();
+    _removeFloatingPopup();
+    _pollTimer?.cancel();
+    _streamSub?.cancel();
+    _pendingOrders.dispose();
+    _popupCompact.dispose();
     super.dispose();
   }
 
-  void _checkNewAlerts(JsonList orders) {
+  void _removeFloatingPopup() {
+    _floatingEntry?.remove();
+    _floatingEntry = null;
+  }
+
+  void _showFloatingPopup({bool forceExpand = false, bool respectActiveDialog = false}) {
+    if (!mounted) return;
+    if (_pendingOrders.value.isEmpty) {
+      _removeFloatingPopup();
+      return;
+    }
+
+    // Agar billing / payment ya koi aur modal dialog khula hai, toh compact mode rakhein
+    final bool hasModalAbove = ModalRoute.of(context)?.isCurrent == false;
+    if (forceExpand) {
+      _popupCompact.value = false;
+    } else if (respectActiveDialog && hasModalAbove) {
+      _popupCompact.value = true;
+    }
+
+    if (_floatingEntry != null) {
+      _floatingEntry!.markNeedsBuild();
+      return;
+    }
+
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+
+    _floatingEntry = OverlayEntry(
+      builder: (_) => _FloatingQrPopupCard(
+        staffName: widget.staffName,
+        shopName: widget.shopName,
+        pendingNotifier: _pendingOrders,
+        compactNotifier: _popupCompact,
+        onRemoveImmediately: _removeImmediately,
+        onForceRefresh: _fetchPendingNow,
+        onHide: _removeFloatingPopup,
+      ),
+    );
+    overlay.insert(_floatingEntry!);
+  }
+
+  Future<void> _fetchPendingNow() async {
+    try {
+      final rows = await _cds.client
+          .from('qr_orders')
+          .select()
+          .eq('status', 'PENDING')
+          .order('created_at', ascending: true);
+      final list = (rows as List).map((e) => JsonMap.from(e as Map)).toList();
+      _applyIncomingRows(list);
+    } catch (e) {
+      if (mounted && _pendingOrders.value.isEmpty) {
+        setState(() => _loadError = e.toString());
+      }
+    }
+  }
+
+  void _applyIncomingRows(JsonList rows) {
+    if (!mounted) return;
+    if (_loadError != null) setState(() => _loadError = null);
+
+    final filtered = rows
+        .where((o) =>
+            (o['status'] ?? 'PENDING').toString().toUpperCase() == 'PENDING' &&
+            !_locallyRemovedIds.contains((o['id'] ?? '').toString()))
+        .toList();
+
+    final serverIds = rows.map((o) => (o['id'] ?? '').toString()).toSet();
+    _locallyRemovedIds.removeWhere((id) => !serverIds.contains(id));
+
+    final bool hasNew = _checkNewArrival(filtered);
+    _pendingOrders.value = filtered;
+
+    if (filtered.isEmpty) {
+      _removeFloatingPopup();
+      return;
+    }
+
+    if (hasNew) {
+      if (widget.onPlayAlert != null) {
+        widget.onPlayAlert!();
+      } else {
+        SystemSound.play(SystemSoundType.alert);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _showFloatingPopup(respectActiveDialog: true);
+      });
+    }
+  }
+
+  bool _checkNewArrival(JsonList orders) {
     final currentIds = orders
         .map((o) => (o['id'] ?? '').toString())
         .where((s) => s.isNotEmpty)
@@ -49,7 +158,7 @@ class _QrOrdersLiveStripState extends State<QrOrdersLiveStrip> {
     if (!_seeded) {
       _knownOrderIds.addAll(currentIds);
       _seeded = true;
-      return;
+      return false;
     }
 
     final newlyArrived = orders
@@ -59,209 +168,204 @@ class _QrOrdersLiveStripState extends State<QrOrdersLiveStrip> {
       ..clear()
       ..addAll(currentIds);
 
-    if (newlyArrived.isNotEmpty && mounted) {
-      if (widget.onPlayAlert != null) {
-        widget.onPlayAlert!();
-      } else {
-        SystemSound.play(SystemSoundType.alert);
-      }
-      final latest = newlyArrived.first;
-      final tableLabel = (latest['order_type'] ?? latest['table_name'] ?? 'Table').toString();
-      final custName = (latest['customer_name'] ?? '').toString().trim();
-      final byLabel = custName.isNotEmpty ? '$custName (Table QR)' : 'By Customer (Table QR)';
-      final total = latest['total_amount'] ?? 0;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('New QR Order: $tableLabel • $byLabel • ₹$total'),
-            backgroundColor: const Color(0xFFD97706),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      });
-    }
+    return newlyArrived.isNotEmpty;
   }
 
-  void _openQueueDialog() {
-    showDialog<void>(
-      context: context,
-      builder: (_) => _QrOrdersQueueDialog(
-        staffName: widget.staffName,
-        shopName: widget.shopName,
-        qrStream: _qrStream,
-        handledIdsNotifier: _handledIds,
-      ),
-    );
+  void _removeImmediately(String idKey) {
+    _locallyRemovedIds.add(idKey);
+    final updated = _pendingOrders.value
+        .where((o) => (o['id'] ?? '').toString() != idKey)
+        .toList();
+    _pendingOrders.value = updated;
+    if (updated.isEmpty) {
+      _removeFloatingPopup();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<Set<String>>(
-      valueListenable: _handledIds,
-      builder: (context, handled, _) {
-        return StreamBuilder<JsonList>(
-          stream: _qrStream,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                color: const Color(0xFFF1F5F9),
-                child: Row(
-                  children: [
-                    const Icon(Icons.qr_code_2_rounded, size: 16, color: Color(0xFF64748B)),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'QR Ordering: Supabase mein qr_orders table check karein',
-                        style: TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () => QrPosterDialog.show(context, shopName: widget.shopName),
-                      icon: const Icon(Icons.print_rounded, size: 15),
-                      label: const Text('QR Poster', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            final rawPending = snapshot.data ?? const [];
-            final pending = rawPending
-                .where((o) => !handled.contains((o['id'] ?? '').toString()))
-                .toList();
-
-            _checkNewAlerts(pending);
-
-            if (pending.isEmpty) {
-              return Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                decoration: const BoxDecoration(
-                  color: Color(0xFFF8FAFC),
-                  border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(color: Color(0xFF10B981), shape: BoxShape.circle),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'QR Orders Live (0 Pending)',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
-                    ),
-                    const Spacer(),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                      ),
-                      onPressed: () => QrPosterDialog.show(context, shopName: widget.shopName),
-                      icon: const Icon(Icons.qr_code_2_rounded, size: 16, color: Color(0xFF3D5A3E)),
-                      label: const Text(
-                        'Universal QR Poster',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF3D5A3E)),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            final uniqueTables = pending
-                .map((o) => (o['table_name'] ?? o['order_type'] ?? 'Takeaway').toString().trim())
-                .toSet();
-
-            return Material(
-              color: const Color(0xFFFEF3C7),
-              child: InkWell(
-                onTap: _openQueueDialog,
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: Color(0xFFF59E0B), width: 1.5)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.notifications_active_rounded, color: Color(0xFFB45309), size: 20),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '${pending.length} New QR Order${pending.length > 1 ? 's' : ''} (${uniqueTables.join(', ')})',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 13.5,
-                            color: Color(0xFF92400E),
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFD97706),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        onPressed: _openQueueDialog,
-                        icon: const Icon(Icons.fact_check_outlined, size: 16),
-                        label: const Text('Review & Accept', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Universal QR Poster',
-                        icon: const Icon(Icons.qr_code_2_rounded, color: Color(0xFF92400E)),
-                        onPressed: () => QrPosterDialog.show(context, shopName: widget.shopName),
-                      ),
-                    ],
+    return ValueListenableBuilder<JsonList>(
+      valueListenable: _pendingOrders,
+      builder: (context, pending, _) {
+        if (_loadError != null && pending.isEmpty) {
+          return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            color: const Color(0xFFF1F5F9),
+            child: Row(
+              children: [
+                const Icon(Icons.qr_code_2_rounded, size: 16, color: Color(0xFF64748B)),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'QR Ordering: Supabase qr_orders table / RLS check karein',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                TextButton.icon(
+                  onPressed: () => QrPosterDialog.show(context, shopName: widget.shopName),
+                  icon: const Icon(Icons.print_rounded, size: 15),
+                  label: const Text('QR Poster', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+          );
+        }
+
+        if (pending.isEmpty) {
+          return Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(color: Color(0xFF10B981), shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 8),
+                const Text(
+                  'QR Orders Live (0 Pending)',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+                ),
+                const Spacer(),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                  ),
+                  onPressed: () => QrPosterDialog.show(context, shopName: widget.shopName),
+                  icon: const Icon(Icons.qr_code_2_rounded, size: 16, color: Color(0xFF3D5A3E)),
+                  label: const Text(
+                    'Universal QR Poster',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF3D5A3E)),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        final uniqueTables = pending
+            .map((o) => (o['table_name'] ?? o['order_type'] ?? 'Takeaway').toString().trim())
+            .toSet();
+
+        return Material(
+          color: const Color(0xFFFEF3C7),
+          child: InkWell(
+            onTap: () => _showFloatingPopup(forceExpand: true),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: Color(0xFFF59E0B), width: 1.5)),
               ),
-            );
-          },
+              child: Row(
+                children: [
+                  const Icon(Icons.notifications_active_rounded, color: Color(0xFFB45309), size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '${pending.length} New QR Order${pending.length > 1 ? 's' : ''} (${uniqueTables.join(', ')})',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13.5,
+                        color: Color(0xFF92400E),
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFD97706),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => _showFloatingPopup(forceExpand: true),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: const Text('Show Popup', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Universal QR Poster',
+                    icon: const Icon(Icons.qr_code_2_rounded, color: Color(0xFF92400E)),
+                    onPressed: () => QrPosterDialog.show(context, shopName: widget.shopName),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       },
     );
   }
 }
 
-class _QrOrdersQueueDialog extends StatefulWidget {
+class _FloatingQrPopupCard extends StatefulWidget {
   final String staffName;
   final String shopName;
-  final Stream<JsonList> qrStream;
-  final ValueNotifier<Set<String>> handledIdsNotifier;
+  final ValueNotifier<JsonList> pendingNotifier;
+  final ValueNotifier<bool> compactNotifier;
+  final void Function(String idKey) onRemoveImmediately;
+  final Future<void> Function() onForceRefresh;
+  final VoidCallback onHide;
 
-  const _QrOrdersQueueDialog({
+  const _FloatingQrPopupCard({
     required this.staffName,
     required this.shopName,
-    required this.qrStream,
-    required this.handledIdsNotifier,
+    required this.pendingNotifier,
+    required this.compactNotifier,
+    required this.onRemoveImmediately,
+    required this.onForceRefresh,
+    required this.onHide,
   });
 
   @override
-  State<_QrOrdersQueueDialog> createState() => _QrOrdersQueueDialogState();
+  State<_FloatingQrPopupCard> createState() => _FloatingQrPopupCardState();
 }
 
-class _QrOrdersQueueDialogState extends State<_QrOrdersQueueDialog> {
+class _FloatingQrPopupCardState extends State<_FloatingQrPopupCard> {
   final CDSEngine _cds = CDSEngine.instance;
   JsonList _tables = [];
   final Map<String, String> _selectedTargets = {};
   final Set<String> _busyIds = {};
   final Set<String> _busyGroups = {};
+  String? _confirmRejectId;
+  String _rejectReason = '';
+  String? _inlineStatus;
+  bool _inlineIsError = false;
+  Timer? _statusTimer;
+  Offset? _dragOffset;
 
   @override
   void initState() {
     super.initState();
     _loadTables();
+  }
+
+  @override
+  void dispose() {
+    _statusTimer?.cancel();
+    super.dispose();
+  }
+
+  void _showInlineFeedback(String message, {bool isError = false}) {
+    _statusTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _inlineStatus = message;
+      _inlineIsError = isError;
+    });
+    _statusTimer = Timer(Duration(seconds: isError ? 5 : 3), () {
+      if (mounted) setState(() => _inlineStatus = null);
+    });
   }
 
   Future<void> _loadTables() async {
@@ -307,13 +411,12 @@ class _QrOrdersQueueDialogState extends State<_QrOrdersQueueDialog> {
     return '$h:$m $ap';
   }
 
-  void _markHandled(String idKey) {
-    widget.handledIdsNotifier.value = {...widget.handledIdsNotifier.value, idKey};
-  }
-
-  Future<void> _handleAccept(JsonMap ord, {int remainingTotal = 0}) async {
+  Future<void> _handleAccept(JsonMap ord) async {
     final idKey = ord['id'].toString();
-    setState(() => _busyIds.add(idKey));
+    setState(() {
+      _busyIds.add(idKey);
+      if (_confirmRejectId == idKey) _confirmRejectId = null;
+    });
     try {
       final target = _selectedTargets[idKey] ?? _initialTargetKey(ord);
       int? tableId;
@@ -336,41 +439,21 @@ class _QrOrdersQueueDialogState extends State<_QrOrdersQueueDialog> {
         isTakeawayOverride: isTakeaway,
       );
 
-      _markHandled(idKey);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('QR #${ord['id']} Accepted → KOT #$kotId sent to Kitchen!'),
-            backgroundColor: const Color(0xFF05CD99),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-        if (remainingTotal <= 1) {
-          Navigator.of(context).pop();
-        }
-      }
+      widget.onRemoveImmediately(idKey);
+      unawaited(widget.onForceRefresh());
+      _showInlineFeedback('QR #${ord['id']} Accepted → KOT #$kotId');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Accept failed: $e'),
-            backgroundColor: Colors.redAccent,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      _showInlineFeedback('Accept failed: $e', isError: true);
     } finally {
       if (mounted) setState(() => _busyIds.remove(idKey));
     }
   }
 
-  Future<void> _handleAcceptTableGroup(
-    String groupLabel,
-    JsonList groupOrders,
-    int totalPendingCount,
-  ) async {
-    setState(() => _busyGroups.add(groupLabel));
+  Future<void> _handleAcceptTableGroup(String groupLabel, JsonList groupOrders) async {
+    setState(() {
+      _busyGroups.add(groupLabel);
+      _confirmRejectId = null;
+    });
     int acceptedCount = 0;
     try {
       for (final ord in groupOrders) {
@@ -395,407 +478,552 @@ class _QrOrdersQueueDialogState extends State<_QrOrdersQueueDialog> {
           overrideTableName: tableName,
           isTakeawayOverride: isTakeaway,
         );
-        _markHandled(idKey);
+        widget.onRemoveImmediately(idKey);
         acceptedCount++;
       }
 
-      if (mounted && acceptedCount > 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('$groupLabel: $acceptedCount QR order${acceptedCount > 1 ? 's' : ''} sent to Kitchen!'),
-            backgroundColor: const Color(0xFF05CD99),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-        if (acceptedCount >= totalPendingCount) {
-          Navigator.of(context).pop();
-        }
+      unawaited(widget.onForceRefresh());
+      if (acceptedCount > 0) {
+        _showInlineFeedback('$groupLabel: $acceptedCount order${acceptedCount > 1 ? 's' : ''} → Kitchen');
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('$groupLabel accept error: $e'),
-            backgroundColor: Colors.redAccent,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      _showInlineFeedback('$groupLabel accept error: $e', isError: true);
     } finally {
       if (mounted) setState(() => _busyGroups.remove(groupLabel));
     }
   }
 
-  Future<void> _handleReject(JsonMap ord, {int remainingTotal = 0}) async {
-    final reasonCtrl = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dCtx) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: Text('Reject QR Order #${ord['id']}?', style: const TextStyle(fontWeight: FontWeight.w900)),
-        content: TextField(
-          controller: reasonCtrl,
-          decoration: const InputDecoration(
-            labelText: 'Reason (Optional)',
-            hintText: 'e.g. Table empty / Item unavailable',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dCtx, false), child: const Text('Back')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(dCtx, true),
-            child: const Text('Reject Order'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-
+  Future<void> _confirmReject(JsonMap ord) async {
     final idKey = ord['id'].toString();
-    setState(() => _busyIds.add(idKey));
+    setState(() {
+      _busyIds.add(idKey);
+      _confirmRejectId = null;
+    });
     try {
-      await _cds.rejectQrOrder(qrOrderId: ord['id'], reason: reasonCtrl.text);
-      _markHandled(idKey);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('QR #${ord['id']} rejected'),
-            backgroundColor: const Color(0xFFEF4444),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-        if (remainingTotal <= 1) {
-          Navigator.of(context).pop();
-        }
-      }
+      await _cds.rejectQrOrder(qrOrderId: ord['id'], reason: _rejectReason);
+      _rejectReason = '';
+      widget.onRemoveImmediately(idKey);
+      unawaited(widget.onForceRefresh());
+      _showInlineFeedback('QR #${ord['id']} Rejected');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Reject failed: $e'), backgroundColor: Colors.redAccent),
-        );
-      }
+      _showInlineFeedback('Reject failed: $e', isError: true);
     } finally {
       if (mounted) setState(() => _busyIds.remove(idKey));
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: Colors.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: Row(
-        children: [
-          const Icon(Icons.qr_code_scanner_rounded, color: Color(0xFFD97706)),
-          const SizedBox(width: 8),
-          const Expanded(
-            child: Text('Incoming QR Orders (Table-wise)', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
-          ),
-          TextButton.icon(
-            onPressed: () => QrPosterDialog.show(context, shopName: widget.shopName),
-            icon: const Icon(Icons.print_rounded, size: 16),
-            label: const Text('QR Poster'),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 620,
-        child: ValueListenableBuilder<Set<String>>(
-          valueListenable: widget.handledIdsNotifier,
-          builder: (context, handled, _) {
-            return StreamBuilder<JsonList>(
-              stream: widget.qrStream,
-              builder: (context, snapshot) {
-                final rawOrders = snapshot.data ?? const [];
-                final orders = rawOrders
-                    .where((o) => !handled.contains((o['id'] ?? '').toString()))
-                    .toList();
+  Widget _buildCompactCard(JsonList orders) {
+    final latest = orders.first;
+    final idKey = latest['id'].toString();
+    final busy = _busyIds.contains(idKey);
+    final tableName = _groupLabelFor(latest);
+    final total = latest['total_amount'] ?? 0;
+    final items = List<dynamic>.from((latest['items_detail'] as List?) ?? const []);
 
-                if (orders.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'Abhi koi pending QR order nahi hai.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-                    ),
-                  );
-                }
-
-                // Group pending QR orders table-wise
-                final Map<String, JsonList> grouped = {};
-                for (final o in orders) {
-                  final key = _groupLabelFor(o);
-                  grouped.putIfAbsent(key, () => []).add(o);
-                }
-                final groupKeys = grouped.keys.toList()..sort();
-
-                final dropdownItems = <DropdownMenuItem<String>>[
-                  const DropdownMenuItem(value: 'TAKEAWAY', child: Text('Takeaway / Parcel')),
-                  ..._tables.map(
-                    (t) => DropdownMenuItem(
-                      value: 'T:${t['id']}',
-                      child: Text('${t['table_name']}'),
-                    ),
-                  ),
-                ];
-
-                return ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: groupKeys.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 14),
-                  itemBuilder: (_, gIdx) {
-                    final groupLabel = groupKeys[gIdx];
-                    final groupOrders = grouped[groupLabel]!;
-                    final groupBusy = _busyGroups.contains(groupLabel);
-                    final int groupTotal = groupOrders.fold(
-                      0,
-                      (sum, o) => sum + (int.tryParse((o['total_amount'] ?? '0').toString()) ?? 0),
-                    );
-
-                    return Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFFBEB),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFF59E0B), width: 1.5),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$tableName • ₹$total (${items.length} item${items.length == 1 ? '' : 's'})',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13.5,
+                        color: Color(0xFF1E293B),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Table Group Header with 1-click Table-wise Accept
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFFEF3C7),
-                              borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-                            ),
-                            child: Row(
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (orders.length > 1)
+                      Text(
+                        '+${orders.length - 1} more pending QR order${orders.length > 2 ? 's' : ''}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFB45309),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Reject',
+                onPressed: busy
+                    ? null
+                    : () {
+                        widget.compactNotifier.value = false;
+                        setState(() {
+                          _confirmRejectId = idKey;
+                          _rejectReason = '';
+                        });
+                      },
+                icon: const Icon(Icons.close_rounded, color: Color(0xFFEF4444), size: 20),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF05CD99),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: busy ? null : () => _handleAccept(latest),
+                child: Text(busy ? '...' : 'Accept', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildExpandedBody(JsonList orders) {
+    final Map<String, JsonList> grouped = {};
+    for (final o in orders) {
+      final key = _groupLabelFor(o);
+      grouped.putIfAbsent(key, () => []).add(o);
+    }
+    final groupKeys = grouped.keys.toList()..sort();
+
+    final dropdownItems = <DropdownMenuItem<String>>[
+      const DropdownMenuItem(value: 'TAKEAWAY', child: Text('Takeaway / Parcel')),
+      ..._tables.map(
+        (t) => DropdownMenuItem(
+          value: 'T:${t['id']}',
+          child: Text('${t['table_name']}'),
+        ),
+      ),
+    ];
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 430),
+      child: ListView.separated(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(10),
+        itemCount: groupKeys.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (_, gIdx) {
+          final groupLabel = groupKeys[gIdx];
+          final groupOrders = grouped[groupLabel]!;
+          final groupBusy = _busyGroups.contains(groupLabel);
+          final int groupTotal = groupOrders.fold(
+            0,
+            (sum, o) => sum + (int.tryParse((o['total_amount'] ?? '0').toString()) ?? 0),
+          );
+
+          return Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFBEB),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFF59E0B), width: 1.3),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.table_restaurant_rounded, size: 16, color: Color(0xFF92400E)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '$groupLabel • ₹$groupTotal',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 13,
+                            color: Color(0xFF92400E),
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (groupOrders.length > 1)
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF059669),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: groupBusy
+                              ? null
+                              : () => _handleAcceptTableGroup(groupLabel, groupOrders),
+                          icon: const Icon(Icons.done_all_rounded, size: 14),
+                          label: Text(
+                            groupBusy ? '...' : 'Accept All (${groupOrders.length})',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    children: groupOrders.map((ord) {
+                      final idKey = ord['id'].toString();
+                      final busy = groupBusy || _busyIds.contains(idKey);
+                      final isConfirmingReject = _confirmRejectId == idKey;
+                      final items = List<dynamic>.from((ord['items_detail'] as List?) ?? const []);
+                      final custName = (ord['customer_name'] ?? '').toString().trim();
+                      final custPhone = (ord['customer_phone'] ?? '').toString().trim();
+                      final custNote = (ord['customer_note'] ?? '').toString().trim();
+                      final total = ord['total_amount'] ?? 0;
+                      final sourceBadge = custName.isNotEmpty
+                          ? '$custName (Table QR)'
+                          : 'By Customer (Table QR)';
+                      final currentTarget = _selectedTargets[idKey] ?? _initialTargetKey(ord);
+                      final safeValue = dropdownItems.any((d) => d.value == currentTarget)
+                          ? currentTarget
+                          : 'TAKEAWAY';
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
                               children: [
-                                const Icon(Icons.table_restaurant_rounded, size: 18, color: Color(0xFF92400E)),
-                                const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    '$groupLabel  •  ${groupOrders.length} Order${groupOrders.length > 1 ? 's' : ''}  •  ₹$groupTotal',
+                                    'QR #${ord['id']} • $sourceBadge',
                                     style: const TextStyle(
-                                      fontWeight: FontWeight.w900,
-                                      fontSize: 14,
-                                      color: Color(0xFF92400E),
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 11.5,
+                                      color: Color(0xFF4338CA),
                                     ),
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                ElevatedButton.icon(
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF059669),
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                  onPressed: groupBusy
-                                      ? null
-                                      : () => _handleAcceptTableGroup(
-                                            groupLabel,
-                                            groupOrders,
-                                            orders.length,
-                                          ),
-                                  icon: const Icon(Icons.done_all_rounded, size: 16),
-                                  label: Text(
-                                    groupBusy
-                                        ? 'Accepting...'
-                                        : (groupOrders.length > 1 ? 'Accept All (${groupOrders.length})' : 'Accept Table'),
-                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _formatTime(ord['created_at']),
+                                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '₹$total',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 14,
+                                    color: Color(0xFF059669),
                                   ),
                                 ),
                               ],
                             ),
-                          ),
-                          // Individual orders inside this table
-                          Padding(
-                            padding: const EdgeInsets.all(10),
-                            child: Column(
-                              children: groupOrders.map((ord) {
-                                final idKey = ord['id'].toString();
-                                final busy = groupBusy || _busyIds.contains(idKey);
-                                final items = List<dynamic>.from((ord['items_detail'] as List?) ?? const []);
-                                final custName = (ord['customer_name'] ?? '').toString().trim();
-                                final custPhone = (ord['customer_phone'] ?? '').toString().trim();
-                                final custNote = (ord['customer_note'] ?? '').toString().trim();
-                                final total = ord['total_amount'] ?? 0;
-                                final sourceBadge = custName.isNotEmpty
-                                    ? '$custName (Table QR)'
-                                    : 'By Customer (Table QR)';
-                                final currentTarget = _selectedTargets[idKey] ?? _initialTargetKey(ord);
-                                final safeValue = dropdownItems.any((d) => d.value == currentTarget)
-                                    ? currentTarget
-                                    : 'TAKEAWAY';
-
-                                return Container(
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                            if (_tables.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              SizedBox(
+                                height: 34,
+                                child: DropdownButtonFormField<String>(
+                                  initialValue: safeValue,
+                                  isDense: true,
+                                  style: const TextStyle(fontSize: 12, color: Color(0xFF1E293B), fontWeight: FontWeight.w700),
+                                  decoration: const InputDecoration(
+                                    contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    border: OutlineInputBorder(),
+                                    filled: true,
+                                    fillColor: Color(0xFFF8FAFC),
                                   ),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
+                                  items: dropdownItems,
+                                  onChanged: busy
+                                      ? null
+                                      : (val) {
+                                          if (val != null) {
+                                            setState(() => _selectedTargets[idKey] = val);
+                                          }
+                                        },
+                                ),
+                              ),
+                            ],
+                            if (custPhone.isNotEmpty || custNote.isNotEmpty) ...[
+                              const SizedBox(height: 5),
+                              Text(
+                                [
+                                  if (custPhone.isNotEmpty) 'Phone: $custPhone',
+                                  if (custNote.isNotEmpty) 'Note: $custNote',
+                                ].join(' • '),
+                                style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569), fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                            const Divider(height: 12),
+                            ...items.map((raw) {
+                              final it = JsonMap.from(raw as Map);
+                              final q = it['qty'] ?? 1;
+                              final p = int.tryParse((it['price'] ?? '0').toString()) ?? 0;
+                              final note = (it['note'] ?? '').toString().trim();
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 3),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('${q}x ', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5)),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                          Container(
+                                          Text('${it['item_name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                                          if (note.isNotEmpty)
+                                            Text(note, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                        ],
+                                      ),
+                                    ),
+                                    Text(
+                                      '₹${(int.tryParse(q.toString()) ?? 1) * p}',
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                            const SizedBox(height: 8),
+                            if (isConfirmingReject) ...[
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF2F2),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFFFCA5A5)),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Reject reason (optional):',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF991B1B)),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: ['Item unavailable', 'Table empty', 'Duplicate order'].map((r) {
+                                        final selected = _rejectReason == r;
+                                        return InkWell(
+                                          onTap: () => setState(() => _rejectReason = selected ? '' : r),
+                                          child: Container(
                                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                             decoration: BoxDecoration(
-                                              color: const Color(0xFFEEF2FF),
-                                              borderRadius: BorderRadius.circular(6),
+                                              color: selected ? const Color(0xFFDC2626) : Colors.white,
+                                              borderRadius: BorderRadius.circular(999),
+                                              border: Border.all(color: const Color(0xFFF87171)),
                                             ),
                                             child: Text(
-                                              'QR #${ord['id']} • $sourceBadge',
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 11.5,
-                                                color: Color(0xFF4338CA),
+                                              r,
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: selected ? Colors.white : const Color(0xFF991B1B),
                                               ),
                                             ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            _formatTime(ord['created_at']),
-                                            style: const TextStyle(
-                                              fontSize: 11.5,
-                                              color: Color(0xFF64748B),
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          const Spacer(),
-                                          Text(
-                                            '₹$total',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w900,
-                                              fontSize: 16,
-                                              color: Color(0xFF059669),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Row(
-                                        children: [
-                                          const Text('Table: ', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-                                          const SizedBox(width: 6),
-                                          Expanded(
-                                            child: DropdownButtonFormField<String>(
-                                              initialValue: safeValue,
-                                              isDense: true,
-                                              decoration: const InputDecoration(
-                                                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                                border: OutlineInputBorder(),
-                                                filled: true,
-                                                fillColor: Color(0xFFF8FAFC),
-                                              ),
-                                              items: dropdownItems,
-                                              onChanged: busy
-                                                  ? null
-                                                  : (val) {
-                                                      if (val != null) {
-                                                        setState(() => _selectedTargets[idKey] = val);
-                                                      }
-                                                    },
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      if (custPhone.isNotEmpty || custNote.isNotEmpty) ...[
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          [
-                                            if (custPhone.isNotEmpty) 'Phone: $custPhone',
-                                            if (custNote.isNotEmpty) 'Note: $custNote',
-                                          ].join('  •  '),
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: Color(0xFF475569),
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ],
-                                      const Divider(height: 14),
-                                      ...items.map((raw) {
-                                        final it = JsonMap.from(raw as Map);
-                                        final q = it['qty'] ?? 1;
-                                        final p = int.tryParse((it['price'] ?? '0').toString()) ?? 0;
-                                        final note = (it['note'] ?? '').toString().trim();
-                                        return Padding(
-                                          padding: const EdgeInsets.only(bottom: 4),
-                                          child: Row(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text('${q}x ', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text('${it['item_name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                                                    if (note.isNotEmpty)
-                                                      Text(note, style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
-                                                  ],
-                                                ),
-                                              ),
-                                              Text(
-                                                '₹${(int.tryParse(q.toString()) ?? 1) * p}',
-                                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                                              ),
-                                            ],
                                           ),
                                         );
-                                      }),
-                                      const SizedBox(height: 10),
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.end,
-                                        children: [
-                                          OutlinedButton.icon(
-                                            style: OutlinedButton.styleFrom(
-                                              foregroundColor: const Color(0xFFEF4444),
-                                              side: const BorderSide(color: Color(0xFFEF4444)),
-                                              visualDensity: VisualDensity.compact,
-                                            ),
-                                            onPressed: busy ? null : () => _handleReject(ord, remainingTotal: orders.length),
-                                            icon: const Icon(Icons.close_rounded, size: 16),
-                                            label: const Text('Reject'),
+                                      }).toList(),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      children: [
+                                        TextButton(
+                                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                                          onPressed: busy ? null : () => setState(() => _confirmRejectId = null),
+                                          child: const Text('Cancel', style: TextStyle(fontSize: 12)),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        ElevatedButton(
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: const Color(0xFFEF4444),
+                                            foregroundColor: Colors.white,
+                                            visualDensity: VisualDensity.compact,
                                           ),
-                                          const SizedBox(width: 8),
-                                          ElevatedButton.icon(
-                                            style: ElevatedButton.styleFrom(
-                                              backgroundColor: const Color(0xFF05CD99),
-                                              foregroundColor: Colors.white,
-                                              visualDensity: VisualDensity.compact,
-                                            ),
-                                            onPressed: busy ? null : () => _handleAccept(ord, remainingTotal: orders.length),
-                                            icon: const Icon(Icons.check_rounded, size: 16),
-                                            label: Text(busy ? 'Sending...' : 'Accept → Kitchen'),
-                                          ),
-                                        ],
+                                          onPressed: busy ? null : () => _confirmReject(ord),
+                                          child: const Text('Confirm Reject', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ] else
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: const Color(0xFFEF4444),
+                                        side: const BorderSide(color: Color(0xFFEF4444)),
+                                        visualDensity: VisualDensity.compact,
                                       ),
-                                    ],
+                                      onPressed: busy
+                                          ? null
+                                          : () => setState(() {
+                                                _confirmRejectId = idKey;
+                                                _rejectReason = '';
+                                              }),
+                                      icon: const Icon(Icons.close_rounded, size: 15),
+                                      label: const Text('Reject', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                                    ),
                                   ),
-                                );
-                              }).toList(),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    flex: 2,
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFF05CD99),
+                                        foregroundColor: Colors.white,
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      onPressed: busy ? null : () => _handleAccept(ord),
+                                      icon: const Icon(Icons.check_rounded, size: 16),
+                                      label: Text(
+                                        busy ? 'Sending...' : 'Accept → Kitchen',
+                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<JsonList>(
+      valueListenable: widget.pendingNotifier,
+      builder: (context, orders, _) {
+        if (orders.isEmpty) return const SizedBox.shrink();
+
+        return ValueListenableBuilder<bool>(
+          valueListenable: widget.compactNotifier,
+          builder: (context, isCompact, _) {
+            final size = MediaQuery.of(context).size;
+            final double cardWidth = (isCompact ? 340.0 : 395.0).clamp(280.0, size.width - 16);
+            final double defaultLeft = (size.width - cardWidth - 16).clamp(8.0, size.width);
+            final double defaultTop = isCompact ? 14.0 : 62.0;
+
+            final double maxLeft = (size.width - cardWidth - 8).clamp(8.0, size.width);
+            final double maxTop = (size.height - 130).clamp(8.0, size.height);
+            final double left = (_dragOffset?.dx ?? defaultLeft).clamp(8.0, maxLeft);
+            final double top = (_dragOffset?.dy ?? defaultTop).clamp(8.0, maxTop);
+
+            return Positioned(
+              left: left,
+              top: top,
+              width: cardWidth,
+              child: Material(
+                elevation: 14,
+                shadowColor: Colors.black.withValues(alpha: 0.22),
+                borderRadius: BorderRadius.circular(16),
+                color: Colors.white,
+                clipBehavior: Clip.antiAlias,
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFF59E0B), width: 2),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Draggable Header Bar (Never steals keyboard focus)
+                      GestureDetector(
+                        onPanUpdate: (details) {
+                          setState(() {
+                            final curr = _dragOffset ?? Offset(defaultLeft, defaultTop);
+                            _dragOffset = curr + details.delta;
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          color: const Color(0xFFD97706),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.notifications_active_rounded, color: Colors.white, size: 18),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'QR Order${orders.length > 1 ? 's' : ''} (${orders.length}) • Drag',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 13,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                tooltip: isCompact ? 'Expand Popup' : 'Minimize (Billing Mode)',
+                                icon: Icon(
+                                  isCompact ? Icons.open_in_full_rounded : Icons.minimize_rounded,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                                onPressed: () => widget.compactNotifier.value = !isCompact,
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                tooltip: 'Hide to Top Bar',
+                                icon: const Icon(Icons.close_rounded, color: Colors.white, size: 18),
+                                onPressed: widget.onHide,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_inlineStatus != null)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          color: _inlineIsError ? const Color(0xFFFEE2E2) : const Color(0xFFDCFCE7),
+                          child: Text(
+                            _inlineStatus!,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: _inlineIsError ? const Color(0xFFB91C1C) : const Color(0xFF166534),
                             ),
                           ),
-                        ],
-                      ),
-                    );
-                  },
-                );
-              },
+                        ),
+                      if (isCompact) _buildCompactCard(orders) else _buildExpandedBody(orders),
+                    ],
+                  ),
+                ),
+              ),
             );
           },
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
-      ],
+        );
+      },
     );
   }
 }

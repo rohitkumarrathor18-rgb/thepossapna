@@ -1246,11 +1246,19 @@ class CDSEngine {
     required dynamic qrOrderId,
     String reason = '',
   }) async {
-    await client.from('qr_orders').update({
-      'status': 'REJECTED',
-      'reject_reason': reason.trim(),
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', qrOrderId);
+    final updated = await client
+        .from('qr_orders')
+        .update({
+          'status': 'REJECTED',
+          'reject_reason': reason.trim(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id', qrOrderId)
+        .select('id, status');
+
+    if ((updated as List).isEmpty) {
+      throw Exception('DB update blocked! Supabase mein qr_orders UPDATE policy run karein.');
+    }
   }
 
   Future createTakeawaySession({
