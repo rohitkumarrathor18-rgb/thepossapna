@@ -184,5 +184,61 @@ window.QrApi = (() => {
       .subscribe();
   }
 
-  return { init, fetchShopNameOnly, fetchInitialData, submitQrOrder, fetchDeviceOrders, subscribeQrOrders };
+  async function fetchTableStatuses() {
+    const running = {};
+    const pending = {};
+
+    try {
+      const [sessRes, pendRes] = await Promise.all([
+        client
+          .from("table_sessions")
+          .select("physical_table_id, status")
+          .eq("status", "OPEN"),
+        client
+          .from("qr_orders")
+          .select("physical_table_id, status")
+          .eq("status", "PENDING")
+      ]);
+
+      if (!sessRes.error && Array.isArray(sessRes.data)) {
+        for (const row of sessRes.data) {
+          if (row.physical_table_id != null) {
+            const key = String(row.physical_table_id);
+            running[key] = (running[key] || 0) + 1;
+          }
+        }
+      }
+
+      if (!pendRes.error && Array.isArray(pendRes.data)) {
+        for (const row of pendRes.data) {
+          if (row.physical_table_id != null) {
+            const key = String(row.physical_table_id);
+            pending[key] = (pending[key] || 0) + 1;
+          }
+        }
+      }
+    } catch (e) {
+      console.warn("Table status fetch skipped:", e);
+    }
+
+    return { running, pending };
+  }
+
+  function subscribeTableStatuses(onChange) {
+    return client
+      .channel("qr_table_status_live")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "table_sessions" },
+        () => onChange()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "qr_orders" },
+        () => onChange()
+      )
+      .subscribe();
+  }
+
+  return { init, fetchShopNameOnly, fetchInitialData, submitQrOrder, fetchDeviceOrders, subscribeQrOrders, fetchTableStatuses, subscribeTableStatuses };
 })();
