@@ -30,7 +30,7 @@ window.QrCart = (() => {
     if (state.orderMode === "TAKEAWAY") {
       labelEl.textContent = "Takeaway / Parcel";
     } else if (state.selectedTable) {
-      labelEl.textContent = `${state.selectedTable.table_name} (${state.selectedTable.zone_name})`;
+      labelEl.textContent = state.selectedTable.table_name;
     } else {
       labelEl.textContent = "Table not selected";
     }
