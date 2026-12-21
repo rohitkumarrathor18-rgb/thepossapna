@@ -16,6 +16,9 @@
     deviceId: "",
     deviceInfo: "",
     isScanUnlocked: false,
+    didInitScanCleanup: false,
+    isSettledExit: false,
+    settledTimer: null,
     tableStatusMap: { running: {}, pending: {} }
   };
 
@@ -244,11 +247,125 @@
     }
   }
 
-  async function refreshTrackerOrders() {
+  function closeCustomerPage() {
+    clearInterval(state.settledTimer);
+    try {
+      window.open("", "_self");
+      window.close();
+    } catch {}
+    setTimeout(() => {
+      try {
+        window.location.replace("about:blank");
+      } catch {
+        document.body.innerHTML =
+          '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:sans-serif;color:#334155;padding:24px;text-align:center;"><div><h2 style="margin-bottom:8px;">Thank You!</h2><p>Your bill is settled. You may close this browser tab.</p></div></div>';
+      }
+    }, 150);
+  }
+
+  function triggerBillSettledExit(settledOrders) {
+    if (state.isSettledExit) return;
+    state.isSettledExit = true;
+
+    window.QrTracker.ackSettledIds(settledOrders.map((o) => o.id));
+    window.QrTracker.clearSavedOrderIds();
+    state.cart = [];
+
+    [
+      "main-app",
+      "table-first-screen",
+      "scan-lock-screen",
+      "cart-modal",
+      "tracker-modal",
+      "addon-modal"
+    ].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.add("hidden");
+    });
+
+    const shopLabel = state.shopName || (window.QR_CONFIG && window.QR_CONFIG.DEFAULT_SHOP_NAME) || "Thank You";
+    document.title = `Thank You • ${shopLabel}`;
+    const shopEl = document.getElementById("settled-shop-name");
+    if (shopEl) shopEl.textContent = shopLabel;
+
+    const summaryEl = document.getElementById("settled-summary");
+    if (summaryEl && settledOrders.length) {
+      const tables = Array.from(
+        new Set(settledOrders.map((o) => o.order_type || o.table_name).filter(Boolean))
+      ).join(", ");
+      const totalAmt = settledOrders.reduce((s, o) => s + Number(o.total_amount || 0), 0);
+      summaryEl.textContent = `${tables}${totalAmt > 0 ? ` • Paid ₹${totalAmt}` : ""}`;
+      summaryEl.classList.remove("hidden");
+    }
+
+    const screen = document.getElementById("settled-thankyou-screen");
+    if (screen) screen.classList.remove("hidden");
+
+    const closeBtn = document.getElementById("btn-close-settled");
+    if (closeBtn) closeBtn.onclick = closeCustomerPage;
+
+    let secs = 6;
+    const cdEl = document.getElementById("settled-countdown");
+    if (cdEl) cdEl.textContent = `Closing this page in ${secs} seconds...`;
+
+    state.settledTimer = setInterval(() => {
+      secs -= 1;
+      if (secs <= 0) {
+        closeCustomerPage();
+      } else if (cdEl) {
+        cdEl.textContent = `Closing this page in ${secs} second${secs > 1 ? "s" : ""}...`;
+      }
+    }, 1000);
+  }
+
+  async function refreshTrackerOrders(options = {}) {
+    if (state.isSettledExit) return;
     try {
       const savedIds = window.QrTracker.loadSavedIds();
-      state.myOrders = await window.QrApi.fetchDeviceOrders(state.deviceId, savedIds);
-      window.QrTracker.renderAllTrackers(state.myOrders);
+      const rawOrders = await window.QrApi.fetchDeviceOrders(state.deviceId, savedIds);
+
+      // Fresh QR scan: hide previously rejected orders & silently ack old past-visit settled bills
+      if (options.isFreshScanBoot && !state.didInitScanCleanup) {
+        state.didInitScanCleanup = true;
+        const oldRejected = rawOrders
+          .filter((o) => String(o.status || "").toUpperCase() === "REJECTED")
+          .map((o) => o.id);
+        if (oldRejected.length) {
+          window.QrTracker.dismissRejectedIds(oldRejected);
+        }
+        const oldSettled = rawOrders
+          .filter((o) => String(o.status || "").toUpperCase() === "SETTLED")
+          .map((o) => o.id);
+        if (oldSettled.length) {
+          window.QrTracker.ackSettledIds(oldSettled);
+        }
+      }
+
+      const ackedSettled = window.QrTracker.getSettledAckIds();
+      const unackedSettled = rawOrders.filter(
+        (o) => String(o.status || "").toUpperCase() === "SETTLED" && !ackedSettled.has(String(o.id))
+      );
+      const hasActiveLiveOrders = rawOrders.some((o) => {
+        const st = String(o.status || "").toUpperCase();
+        return st === "PENDING" || st === "ACCEPTED";
+      });
+
+      // If Counter settled the bill (and no new active orders are open), show Formal Thank You & close page
+      if (unackedSettled.length && !hasActiveLiveOrders) {
+        triggerBillSettledExit(unackedSettled);
+        return;
+      }
+
+      const dismissedRejected = window.QrTracker.getDismissedRejectedIds();
+      const visibleOrders = rawOrders.filter((o) => {
+        const st = String(o.status || "").toUpperCase();
+        if (st === "SETTLED") return false;
+        if (st === "REJECTED" && dismissedRejected.has(String(o.id))) return false;
+        return true;
+      });
+
+      state.myOrders = visibleOrders;
+      window.QrTracker.renderAllTrackers(visibleOrders);
     } catch (e) {
       console.warn("Tracker sync error:", e);
     }
@@ -328,19 +445,31 @@
       state.deviceInfo = window.QrTracker.detectDeviceInfo();
       state.isScanUnlocked = checkAndConsumeScanToken();
 
-      // Always subscribe & detect this mobile's live orders
-      window.QrApi.subscribeQrOrders((updated) => {
-        const ids = window.QrTracker.loadSavedIds().map(String);
-        if (updated.device_id === state.deviceId || ids.includes(String(updated.id))) {
-          refreshTrackerOrders();
-          showToast(`Order #${updated.id}: ${updated.status}`);
+      // Always subscribe & detect this mobile's live orders + Kitchen KDS updates
+      window.QrApi.subscribeQrOrders(
+        (updated) => {
+          const ids = window.QrTracker.loadSavedIds().map(String);
+          if (updated.device_id === state.deviceId || ids.includes(String(updated.id))) {
+            refreshTrackerOrders();
+            const st = String(updated.status || "").toUpperCase();
+            if (st !== "SETTLED") {
+              showToast(`Order #${updated.id}: ${st}`);
+            }
+          }
+        },
+        (updatedPos) => {
+          const posId = String(updatedPos.id || "");
+          if (state.myOrders.some((o) => String(o.pos_order_id || "") === posId)) {
+            refreshTrackerOrders();
+          }
         }
-      });
-      setInterval(refreshTrackerOrders, 8000);
+      );
+      setInterval(() => refreshTrackerOrders(), 5000);
 
       // CASE A: Opened directly without scanning QR -> Lock ordering, still show mobile's live order status!
       if (!state.isScanUnlocked) {
         const shopName = await window.QrApi.fetchShopNameOnly();
+        state.shopName = shopName;
         document.title = `${shopName} • Scan QR to Order`;
         document.getElementById("lock-shop-name").textContent = shopName;
         document.getElementById("lock-device-pill").textContent =
@@ -357,7 +486,7 @@
       document.title = `${state.shopName} • Order Menu`;
       document.getElementById("loading-state").classList.add("hidden");
 
-      await Promise.all([refreshTrackerOrders(), refreshTableStatuses()]);
+      await Promise.all([refreshTrackerOrders({ isFreshScanBoot: true }), refreshTableStatuses()]);
       window.QrApi.subscribeTableStatuses(() => refreshTableStatuses());
       setInterval(() => {
         if (!document.getElementById("table-first-screen").classList.contains("hidden")) {
