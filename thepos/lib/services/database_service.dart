@@ -672,6 +672,44 @@ class CDSEngine {
     unawaited(refreshActiveCaches());
   }
 
+  Future<void> forceCancelSessionOrOrders({
+    required String? sessionId,
+    required List activeOrders,
+  }) async {
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final safeOrders = _toMapList(activeOrders);
+    final List<int> orderIds = [];
+    for (final o in safeOrders) {
+      final oid = int.tryParse((o['id'] ?? '').toString());
+      if (oid != null) orderIds.add(oid);
+    }
+
+    _evictSessionFromLocalCache(sessionId: sessionId, orderIds: orderIds);
+
+    final List<Future<dynamic>> writes = [];
+    if (orderIds.isNotEmpty) {
+      writes.add(
+        client
+            .from('orders')
+            .update({'status': 'CANCELLED'})
+            .inFilter('id', orderIds),
+      );
+    }
+    if (sessionId != null && sessionId.isNotEmpty) {
+      writes.add(
+        client
+            .from('table_sessions')
+            .update({'status': 'CLOSED', 'closed_at': nowIso})
+            .eq('id', sessionId),
+      );
+    }
+
+    if (writes.isNotEmpty) {
+      await Future.wait(writes);
+    }
+    unawaited(refreshActiveCaches());
+  }
+
   Future<void> reopenSettledOrder(Map historyOrder) async {
     final dynamic historyId = historyOrder['id'];
     String sessionId = (historyOrder['session_id'] ?? '').toString().trim();
