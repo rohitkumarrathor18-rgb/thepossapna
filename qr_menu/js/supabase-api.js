@@ -156,14 +156,20 @@ window.QrApi = (() => {
           if (p) {
             const pItems = Array.isArray(p.items_detail) ? p.items_detail : [];
             const active = pItems.filter((it) => it.status !== "CANCELLED");
-            if (active.length && active.every((it) => it.status === "SERVED")) {
+            const ordSt = String(p.status || "").toUpperCase();
+            const itemSts = active.map((it) => String(it.status || "").toUpperCase());
+            if ((itemSts.length && itemSts.every((s) => s === "SERVED")) || ordSt === "SERVED") {
               r._live_stage = "SERVED";
-            } else if (active.length && active.every((it) => it.status === "READY" || it.status === "SERVED")) {
+            } else if ((itemSts.length && itemSts.every((s) => s === "READY" || s === "SERVED")) || ordSt === "READY") {
               r._live_stage = "READY";
-            } else if (active.some((it) => it.status === "PREPARING" || it.status === "COOKING")) {
+            } else if (
+              itemSts.some((s) => s === "PREPARING" || s === "COOKING" || s === "IN_PROGRESS") ||
+              ordSt === "PREPARING" ||
+              ordSt === "COOKING"
+            ) {
               r._live_stage = "PREPARING";
-            } else if (p.status) {
-              r._live_stage = String(p.status).toUpperCase();
+            } else {
+              r._live_stage = "QUEUE";
             }
           }
         }
@@ -173,15 +179,22 @@ window.QrApi = (() => {
     return rows;
   }
 
-  function subscribeQrOrders(onUpdate) {
-    return client
+  function subscribeQrOrders(onUpdate, onPosOrderUpdate) {
+    const ch = client
       .channel("qr_orders_live_customer")
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "qr_orders" },
         (payload) => onUpdate(payload.new)
-      )
-      .subscribe();
+      );
+    if (typeof onPosOrderUpdate === "function") {
+      ch.on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "orders" },
+        (payload) => onPosOrderUpdate(payload.new)
+      );
+    }
+    return ch.subscribe();
   }
 
   async function fetchTableStatuses() {

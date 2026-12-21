@@ -648,6 +648,29 @@ class CDSEngine {
         'created_at': nowIso,
       }),
     ];
+
+    if (sessionId != null && sessionId.isNotEmpty) {
+      writes.add(() async {
+        try {
+          await client
+              .from('qr_orders')
+              .update({'status': 'SETTLED', 'updated_at': nowIso})
+              .eq('pos_session_id', sessionId)
+              .eq('status', 'ACCEPTED');
+        } catch (_) {}
+      }());
+    }
+    if (orderIds.isNotEmpty) {
+      writes.add(() async {
+        try {
+          await client
+              .from('qr_orders')
+              .update({'status': 'SETTLED', 'updated_at': nowIso})
+              .inFilter('pos_order_id', orderIds)
+              .eq('status', 'ACCEPTED');
+        } catch (_) {}
+      }());
+    }
     if (orderIds.isNotEmpty) {
       writes.add(
         client
@@ -1105,6 +1128,9 @@ class CDSEngine {
     bool isTakeawayOverride = false,
   }) async {
     final String custName = (qrOrder['customer_name'] ?? '').toString().trim();
+    final String qrSourceLabel = custName.isNotEmpty
+        ? '$custName (Table QR)'
+        : 'By Customer (Table QR)';
     final String custPhone = (qrOrder['customer_phone'] ?? '').toString().trim();
     final String custNote = (qrOrder['customer_note'] ?? '').toString().trim();
     final String rawTableName = (overrideTableName ?? qrOrder['table_name'] ?? 'Takeaway').toString().trim();
@@ -1124,7 +1150,7 @@ class CDSEngine {
       ];
       final session = await createTakeawaySession(
         customerInfo: infoParts.isEmpty ? 'QR Takeaway' : infoParts.join(' • '),
-        openedBy: staffName,
+        openedBy: qrSourceLabel,
       );
       sessionId = session['id'].toString();
       orderType = (session['session_label'] ?? 'Takeaway').toString();
@@ -1150,7 +1176,7 @@ class CDSEngine {
 
       final session = await createTableSession(
         physicalTableId: tableId,
-        openedBy: staffName,
+        openedBy: qrSourceLabel,
       );
       sessionId = session['id'].toString();
       orderType = (session['session_label'] ?? rawTableName).toString();
@@ -1199,8 +1225,8 @@ class CDSEngine {
       orderType: orderType,
       items: formattedItems,
       totalAmount: computedTotal,
-      staffName: staffName,
-      createdBy: '$staffName (QR)',
+      staffName: qrSourceLabel,
+      createdBy: qrSourceLabel,
       isFromCounter: false,
     );
 

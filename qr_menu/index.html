@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Order Menu</title>
-  <link rel="stylesheet" href="css/style.css?v=1797869689" />
+  <link rel="stylesheet" href="css/style.css?v=1797871562" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -25,6 +25,24 @@
         </div>
         <div id="lock-orders-list" class="tracker-stack"></div>
       </div>
+    </div>
+  </section>
+
+  <!-- FORMAL THANK YOU / BILL SETTLED SCREEN -->
+  <section id="settled-thankyou-screen" class="fullscreen-gate hidden">
+    <div class="gate-card thankyou-card">
+      <div class="thankyou-check">✓</div>
+      <div class="step-tag">BILL SETTLED</div>
+      <h2 id="settled-shop-name">Sapna Juice Centre</h2>
+      <p class="gate-title">Thank You for Dining With Us!</p>
+      <p class="gate-desc">
+        Your bill has been settled at the counter. We truly appreciate your visit and hope you enjoyed your meal. We look forward to serving you again soon!
+      </p>
+      <div id="settled-summary" class="settled-summary hidden"></div>
+      <p id="settled-countdown" class="countdown-text">Closing this page in 6 seconds...</p>
+      <button id="btn-close-settled" class="btn-primary full-width" type="button">
+        Close Page Now
+      </button>
     </div>
   </section>
 
@@ -162,10 +180,10 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="config.js"></script>
-  <script src="js/supabase-api.js?v=1797869689"></script>
-  <script src="js/menu.js?v=1797869689"></script>
-  <script src="js/cart.js?v=1797869689"></script>
-  <script src="js/tracker.js?v=1797869689"></script>
-  <script src="js/app.js?v=1797869689"></script>
+  <script src="js/supabase-api.js?v=1797871562"></script>
+  <script src="js/menu.js?v=1797871562"></script>
+  <script src="js/cart.js?v=1797871562"></script>
+  <script src="js/tracker.js?v=1797871562"></script>
+  <script src="js/app.js?v=1797871562"></script>
 </body>
 </html>

@@ -3179,6 +3179,7 @@ Future<void> _openQuickNewOrderDialog() async {
                 QrOrdersLiveStrip(
                   staffName: _staffName,
                   shopName: _shopName,
+                  onPlayAlert: () => _playAlert('new_order.mp3'),
                 ),
                 Expanded(
                   child: Row(

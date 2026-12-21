@@ -1,6 +1,24 @@
 window.QrTracker = (() => {
   const ORDER_IDS_KEY = "sapna_qr_order_ids_v1";
   const DEVICE_ID_KEY = "sapna_mobile_device_id_v1";
+  const DISMISSED_REJECTED_KEY = "sapna_dismissed_rejected_ids_v1";
+  const SETTLED_ACK_KEY = "sapna_settled_ack_ids_v1";
+
+  function readIdList(key, limit = 50) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(key) || "[]");
+      return Array.isArray(raw) ? raw.map(String).slice(0, limit) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeIdList(key, ids, limit = 50) {
+    try {
+      const unique = Array.from(new Set(ids.map(String))).slice(0, limit);
+      localStorage.setItem(key, JSON.stringify(unique));
+    } catch {}
+  }
 
   function getDeviceId() {
     let id = "";
@@ -37,30 +55,63 @@ window.QrTracker = (() => {
   }
 
   function loadSavedIds() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(ORDER_IDS_KEY) || "[]");
-      return Array.isArray(raw) ? raw.slice(0, 15) : [];
-    } catch {
-      return [];
-    }
+    return readIdList(ORDER_IDS_KEY, 15);
   }
 
   function saveOrderId(id) {
-    const ids = loadSavedIds().filter((x) => String(x) !== String(id));
-    ids.unshift(id);
+    const ids = loadSavedIds().filter((x) => x !== String(id));
+    ids.unshift(String(id));
+    writeIdList(ORDER_IDS_KEY, ids, 15);
+  }
+
+  function clearSavedOrderIds() {
     try {
-      localStorage.setItem(ORDER_IDS_KEY, JSON.stringify(ids.slice(0, 15)));
+      localStorage.removeItem(ORDER_IDS_KEY);
     } catch {}
   }
 
+  function getDismissedRejectedIds() {
+    return new Set(readIdList(DISMISSED_REJECTED_KEY, 60));
+  }
+
+  function dismissRejectedIds(ids) {
+    if (!ids || !ids.length) return;
+    const prev = readIdList(DISMISSED_REJECTED_KEY, 60);
+    writeIdList(DISMISSED_REJECTED_KEY, [...ids.map(String), ...prev], 60);
+  }
+
+  function getSettledAckIds() {
+    return new Set(readIdList(SETTLED_ACK_KEY, 60));
+  }
+
+  function ackSettledIds(ids) {
+    if (!ids || !ids.length) return;
+    const prev = readIdList(SETTLED_ACK_KEY, 60);
+    writeIdList(SETTLED_ACK_KEY, [...ids.map(String), ...prev], 60);
+  }
+
   function getDisplayStage(order) {
-    if (order.status === "REJECTED") return { code: "REJECTED", text: "Declined by Counter" };
-    if (order.status === "PENDING") return { code: "PENDING", text: "Waiting for Counter Approval" };
-    const stage = String(order._live_stage || "").toUpperCase();
-    if (stage === "SERVED") return { code: "SERVED", text: "Order Served • Enjoy your meal!" };
-    if (stage === "READY") return { code: "READY", text: "Order Ready! Serving shortly" };
-    if (stage === "PREPARING" || stage === "COOKING") return { code: "PREPARING", text: "Kitchen mein ban raha hai" };
-    return { code: "ACCEPTED", text: "Confirmed • Sent to Kitchen" };
+    const st = String(order.status || "").toUpperCase();
+    if (st === "SETTLED") {
+      return { code: "SETTLED", badge: "Bill Settled", text: "Bill Settled • Thank you for visiting!" };
+    }
+    if (st === "REJECTED") {
+      return { code: "REJECTED", badge: "Rejected", text: "Order Declined by Counter (Dobara QR scan par hat jayega)" };
+    }
+    if (st === "PENDING") {
+      return { code: "PENDING", badge: "Pending", text: "Waiting for Counter Approval" };
+    }
+    const stage = String(order._live_stage || "QUEUE").toUpperCase();
+    if (stage === "SERVED") {
+      return { code: "SERVED", badge: "Served", text: "Served • Enjoy your meal!" };
+    }
+    if (stage === "READY") {
+      return { code: "READY", badge: "Ready for Serve", text: "Ready for Serve • Bringing to your table" };
+    }
+    if (stage === "PREPARING" || stage === "COOKING" || stage === "IN_PROGRESS") {
+      return { code: "PREPARING", badge: "Preparing", text: "Preparing • Kitchen mein ban raha hai" };
+    }
+    return { code: "QUEUE", badge: "Pending • Kitchen is Full", text: "Confirmed • Kitchen is Full (Order in Queue)" };
   }
 
   function buildCardsHtml(orders) {
@@ -78,9 +129,9 @@ window.QrTracker = (() => {
           <div class="tracker-card">
             <div class="tracker-top">
               <strong>#${o.id} • ${window.QrMenu.escapeHtml(o.order_type || o.table_name)}</strong>
-              <span class="status-badge status-${st.code}">${window.QrMenu.escapeHtml(st.code)}</span>
+              <span class="status-badge status-${st.code}">${window.QrMenu.escapeHtml(st.badge)}</span>
             </div>
-            <div class="muted" style="margin-bottom:8px;">${st.text}${timeStr ? ` • ${timeStr}` : ""}</div>
+            <div class="muted" style="margin-bottom:8px;">${window.QrMenu.escapeHtml(st.text)}${timeStr ? ` • ${timeStr}` : ""}</div>
             ${o.reject_reason ? `<div style="color:#DC2626;font-size:12px;margin-bottom:6px;">Reason: ${window.QrMenu.escapeHtml(o.reject_reason)}</div>` : ""}
             <div style="font-size:13px;line-height:1.5;">${lines}</div>
             <div style="margin-top:8px;font-weight:800;color:#2C432D;">Total: ₹${o.total_amount}</div>
@@ -90,16 +141,13 @@ window.QrTracker = (() => {
   }
 
   function renderAllTrackers(orders) {
-    // 1. Main menu header pill & modal
     const pill = document.getElementById("btn-tracker-pill");
     const countEl = document.getElementById("tracker-count");
     const modalList = document.getElementById("tracker-list");
 
-    // 2. Table-first gate button
     const gateBtn = document.getElementById("btn-gate-orders");
     const gateCount = document.getElementById("gate-order-count");
 
-    // 3. Lock screen live status block
     const lockWrap = document.getElementById("lock-orders-section");
     const lockList = document.getElementById("lock-orders-list");
 
@@ -123,5 +171,17 @@ window.QrTracker = (() => {
     lockList.innerHTML = cardsHtml;
   }
 
-  return { getDeviceId, detectDeviceInfo, loadSavedIds, saveOrderId, renderAllTrackers };
+  return {
+    getDeviceId,
+    detectDeviceInfo,
+    loadSavedIds,
+    saveOrderId,
+    clearSavedOrderIds,
+    getDismissedRejectedIds,
+    dismissRejectedIds,
+    getSettledAckIds,
+    ackSettledIds,
+    getDisplayStage,
+    renderAllTrackers
+  };
 })();
