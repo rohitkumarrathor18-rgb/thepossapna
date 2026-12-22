@@ -49,7 +49,7 @@
   }
 
   function updateTablePill() {
-    const pill = document.getElementById("btn-table-pill");
+    const pill = document.getElementById("selected-table-pill");
     if (state.orderMode === "TAKEAWAY") {
       pill.textContent = "🛍️ Takeaway";
     } else if (state.selectedTable) {
@@ -73,7 +73,7 @@
   function openTableFirstGate() {
     document.getElementById("main-app").classList.add("hidden");
     document.getElementById("table-first-screen").classList.remove("hidden");
-    document.getElementById("table-gate-shop").textContent = state.shopName;
+    document.getElementById("gate-shop-name").textContent = state.shopName;
     renderTableGate();
     refreshTableStatuses();
   }
@@ -500,7 +500,7 @@
       // CASE B: Scanned via QR -> Load live menu & show Table Selection FIRST
       const data = await window.QrApi.fetchInitialData();
       Object.assign(state, data);
-      document.getElementById("shop-name").textContent = state.shopName;
+      document.getElementById("header-shop-name").textContent = state.shopName;
       document.title = `${state.shopName} • Order Menu`;
       document.getElementById("loading-state").classList.add("hidden");
 
@@ -536,11 +536,11 @@
     await refreshTrackerOrders();
     document.getElementById("tracker-modal").classList.remove("hidden");
   };
-  document.getElementById("btn-lock-refresh").onclick = async () => {
+  (document.getElementById("btn-lock-refresh") || {}).onclick = async () => {
     await refreshTrackerOrders();
     showToast("Order status updated");
   };
-  document.getElementById("btn-table-pill").onclick = () => openTableFirstGate();
+  (document.getElementById("btn-table-pill") || {}).onclick = () => openTableFirstGate();
   document.getElementById("btn-change-table").onclick = () => {
     document.getElementById("cart-modal").classList.add("hidden");
     openTableFirstGate();
@@ -559,7 +559,7 @@
   };
   document.getElementById("btn-close-tracker").onclick = () =>
     document.getElementById("tracker-modal").classList.add("hidden");
-  document.getElementById("btn-order-more").onclick = () =>
+  (document.getElementById("btn-order-more") || {}).onclick = () =>
     document.getElementById("tracker-modal").classList.add("hidden");
   document.getElementById("btn-place-order").onclick = handlePlaceOrder;
 
