@@ -682,7 +682,7 @@ class _FloatingQrPopupCardState extends State<_FloatingQrPopupCard> {
                       final total = ord['total_amount'] ?? 0;
                       final sourceBadge = custName.isNotEmpty
                           ? '$custName (Table QR)'
-                          : 'By Customer (Table QR)';
+                          : 'Customer (QR)';
                       final currentTarget = _selectedTargets[idKey] ?? _initialTargetKey(ord);
                       final safeValue = dropdownItems.any((d) => d.value == currentTarget)
                           ? currentTarget

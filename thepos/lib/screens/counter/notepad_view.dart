@@ -664,14 +664,13 @@ class NotepadView extends StatelessWidget {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  'KOT #$orderId • By: $staff',
+                                Expanded(child: Text(
+                                  'KOT #$orderId • By: ${_cleanOrderBy(staff)}',
                                   style: const TextStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w800,
                                     color: Color(0xFF475569),
-                                  ),
-                                ),
+                                  ), maxLines: 1, overflow: TextOverflow.ellipsis)), const SizedBox(width: 8),
                                 Text(
                                   formatToAMPM(timeStr),
                                   style: const TextStyle(
@@ -922,4 +921,9 @@ class _AutoExpiringNewBadgeState extends State<_AutoExpiringNewBadge> {
       ),
     );
   }
+}
+
+String _cleanOrderBy(dynamic value) {
+  final s = (value ?? '').toString().trim();
+  return s.replaceFirst(RegExp(r'^by\s*:?\s*', caseSensitive: false), '').trim();
 }

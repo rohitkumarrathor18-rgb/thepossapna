@@ -291,7 +291,7 @@ class _QrPosterDialogState extends State<QrPosterDialog> {
                             borderRadius: const pw.BorderRadius.all(pw.Radius.circular(20)),
                           ),
                           child: pw.Text(
-                            'PURE VEG  •  SELF ORDER',
+                            'PURE VEG  |  SELF ORDER',
                             style: pw.TextStyle(
                               fontSize: cellH > 220 ? 8 : 6.2,
                               fontWeight: pw.FontWeight.bold,
@@ -322,7 +322,7 @@ class _QrPosterDialogState extends State<QrPosterDialog> {
                         ),
                         pw.SizedBox(height: cellH > 220 ? 6 : 3),
                         pw.Text(
-                          '1. Scan  •  2. Pick Table  •  3. Order Fresh',
+                          '1. Scan  |  2. Pick Table  |  3. Order Fresh',
                           style: pw.TextStyle(
                             fontSize: subFont,
                             fontWeight: pw.FontWeight.bold,
@@ -331,7 +331,7 @@ class _QrPosterDialogState extends State<QrPosterDialog> {
                         ),
                         pw.SizedBox(height: 2),
                         pw.Text(
-                          'No App Needed  •  Pay at Counter',
+                          'No App Needed  |  Pay at Counter',
                           style: pw.TextStyle(
                             fontSize: subFont - 0.5,
                             color: pdfMuted,
@@ -418,7 +418,7 @@ class _QrPosterDialogState extends State<QrPosterDialog> {
                                 borderRadius: const pw.BorderRadius.all(pw.Radius.circular(20)),
                               ),
                               child: pw.Text(
-                                'PURE VEG  •  SELF ORDER',
+                                'PURE VEG  |  SELF ORDER',
                                 style: pw.TextStyle(
                                   fontSize: isFull ? 9 : 5.8,
                                   fontWeight: pw.FontWeight.bold,
@@ -491,8 +491,8 @@ class _QrPosterDialogState extends State<QrPosterDialog> {
                       ),
                       child: pw.Text(
                         isTiny
-                            ? 'Scan • Pick Table • Order'
-                            : '1. Scan QR  •  2. Pick Table  •  3. Order Fresh',
+                            ? 'Scan | Pick Table | Order'
+                            : '1. Scan QR  |  2. Pick Table  |  3. Order Fresh',
                         textAlign: pw.TextAlign.center,
                         style: pw.TextStyle(
                           fontSize: isFull ? 11.5 : (isTiny ? 5.2 : 6.6),
@@ -503,7 +503,7 @@ class _QrPosterDialogState extends State<QrPosterDialog> {
                     ),
                     pw.SizedBox(height: isFull ? 7 : 2),
                     pw.Text(
-                      isTiny ? 'Pay at Counter' : 'No App Needed  •  Pay at Counter',
+                      isTiny ? 'Pay at Counter' : 'No App Needed  |  Pay at Counter',
                       textAlign: pw.TextAlign.center,
                       style: pw.TextStyle(
                         fontSize: isFull ? 10 : (isTiny ? 5.0 : 6.3),

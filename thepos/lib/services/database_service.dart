@@ -1130,7 +1130,7 @@ class CDSEngine {
     final String custName = (qrOrder['customer_name'] ?? '').toString().trim();
     final String qrSourceLabel = custName.isNotEmpty
         ? '$custName (Table QR)'
-        : 'By Customer (Table QR)';
+        : 'Customer (QR)';
     final String custPhone = (qrOrder['customer_phone'] ?? '').toString().trim();
     final String custNote = (qrOrder['customer_note'] ?? '').toString().trim();
     final String rawTableName = (overrideTableName ?? qrOrder['table_name'] ?? 'Takeaway').toString().trim();
