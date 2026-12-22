@@ -77,8 +77,9 @@ class _CounterPosScreenState extends State<CounterPosScreen> {
   int _notificationCount = 0;
   final List _notifications = [];
 
-  Map _orderItemCounts = {};
+  final Map _orderItemCounts = {};
   bool _isFirstLoad = true;
+  final DateTime _screenInitTime = DateTime.now();
   StreamSubscription? _ordersSub;
   List<Map<String, dynamic>> _currentActiveOrders = [];
 
@@ -122,31 +123,65 @@ class _CounterPosScreenState extends State<CounterPosScreen> {
       _tablesStream = _cds.streamTables();
     });
 
+    _ordersSub?.cancel();
     _ordersSub = _ordersStream.listen((rawOrders) {
       if (!mounted) return;
       final orders = rawOrders;
       setState(() => _currentActiveOrders = orders);
 
       try {
+        final now = DateTime.now();
+
+        // Guard 1: Initial empty cache emit should NOT disarm _isFirstLoad
         if (_isFirstLoad) {
+          if (orders.isEmpty) {
+            if (now.difference(_screenInitTime).inSeconds >= 4) {
+              _isFirstLoad = false;
+            }
+            return;
+          }
+          if (now.difference(_screenInitTime).inSeconds < 4) {
+            _isFirstLoad = false;
+            setState(() {
+              for (final o in orders) {
+                final int? oid = int.tryParse((o['id'] ?? '').toString());
+                if (oid == null) continue;
+                final int c = (o['items_detail'] as List?)?.length ?? 0;
+                final int prev = _orderItemCounts[oid] ?? 0;
+                if (c > prev) _orderItemCounts[oid] = c;
+              }
+            });
+            return;
+          }
           _isFirstLoad = false;
-          setState(() {
-            _orderItemCounts = {
-              for (var o in orders)
-                o['id']: (o['items_detail'] as List?)?.length ?? 0,
-            };
-          });
-          return;
         }
 
-        for (var order in orders) {
-          int id = order['id'];
-          List items = (order['items_detail'] as List?) ?? [];
-          int count = items.length;
-          String orderTable = order['order_type'].toString();
-          int prevCount = _orderItemCounts[id] ?? 0;
+        for (final order in orders) {
+          final int? id = int.tryParse((order['id'] ?? '').toString());
+          if (id == null) continue;
+          final List items = (order['items_detail'] as List?) ?? [];
+          final int count = items.length;
+          final String orderTable = (order['order_type'] ?? 'Table').toString();
+          final int prevCount = _orderItemCounts[id] ?? 0;
 
           if (prevCount < count) {
+            // Guard 2: Never fire "New Order" for old/pre-existing orders after reconnect or reload
+            if (prevCount == 0) {
+              final createdAt = DateTime.tryParse(
+                (order['created_at'] ?? '').toString(),
+              )?.toLocal();
+              final bool createdBeforeBoot = createdAt != null &&
+                  createdAt.isBefore(
+                    _screenInitTime.subtract(const Duration(seconds: 10)),
+                  );
+              final bool tooOldToBeNew = createdAt != null &&
+                  now.difference(createdAt).inSeconds > 90;
+              if (createdBeforeBoot || tooOldToBeNew) {
+                _orderItemCounts[id] = count;
+                continue;
+              }
+            }
+
             final List remoteNewItems = [];
             for (int i = prevCount; i < count; i++) {
               final raw = items[i];
@@ -192,7 +227,7 @@ class _CounterPosScreenState extends State<CounterPosScreen> {
               final summary = serviceNames.join(', ');
               _playAlert('service.mp3');
               _showSafeNotification(
-                '�� $summary',
+                '🛎️ $summary',
                 'Table: $orderTable',
                 Icons.room_service,
                 Colors.orange,
@@ -230,12 +265,16 @@ class _CounterPosScreenState extends State<CounterPosScreen> {
           }
         }
 
+        // Guard 3: Merge counts monotonically (never wipe previously seen order IDs)
         if (mounted) {
           setState(() {
-            _orderItemCounts = {
-              for (var o in orders)
-                o['id']: (o['items_detail'] as List?)?.length ?? 0,
-            };
+            for (final o in orders) {
+              final int? oid = int.tryParse((o['id'] ?? '').toString());
+              if (oid == null) continue;
+              final int c = (o['items_detail'] as List?)?.length ?? 0;
+              final int prev = _orderItemCounts[oid] ?? 0;
+              if (c > prev) _orderItemCounts[oid] = c;
+            }
           });
         }
       } catch (e) {
