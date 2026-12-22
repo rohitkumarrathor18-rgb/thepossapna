@@ -8,10 +8,43 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=1797924936" />
+  <link rel="stylesheet" href="css/style.css?v=1797928470" />
+    <script>
+    (function () {
+      function showErr(msg) {
+        function render() {
+          var box = document.getElementById("boot-error-box");
+          if (!box) {
+            box = document.createElement("div");
+            box.id = "boot-error-box";
+            box.style.cssText = "position:fixed;inset:16px;z-index:9999;background:#FEF2F2;color:#991B1B;border:2px solid #EF4444;border-radius:14px;padding:16px;font:13.5px/1.5 sans-serif;overflow:auto;white-space:pre-wrap;";
+            (document.body || document.documentElement).appendChild(box);
+          }
+          box.textContent += (box.textContent ? "\n\n" : "QR Menu Error:\n") + msg;
+        }
+        if (document.body) render();
+        else window.addEventListener("DOMContentLoaded", render);
+      }
+      window.addEventListener("error", function (e) {
+        var t = e.target;
+        if (t && t !== window && t.tagName === "SCRIPT" && t.src) {
+          showErr("Script load fail: " + t.src);
+          return;
+        }
+        if (e.message) showErr(e.message + (e.filename ? "\n" + e.filename + ":" + e.lineno : ""));
+      }, true);
+      window.addEventListener("unhandledrejection", function (e) {
+        var r = e.reason;
+        showErr(r && (r.message || r.stack) ? (r.message || r.stack) : String(r));
+      });
+    })();
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
+  <div id="loading-state" class="hidden" style="position:fixed;inset:0;z-index:900;display:flex;align-items:center;justify-content:center;background:#F6F3EC;color:#23433D;font:700 15px Plus Jakarta Sans,sans-serif;padding:24px;text-align:center;">Loading menu...</div>
+  <div id="error-state" class="hidden" style="position:fixed;inset:16px;z-index:910;display:flex;align-items:center;justify-content:center;background:#FEF2F2;color:#991B1B;border:2px solid #EF4444;border-radius:16px;padding:18px;font:700 14px/1.5 Plus Jakarta Sans,sans-serif;text-align:center;"></div>
+
 
   <!-- FORMAL THANK YOU / BILL SETTLED SCREEN -->
   <section id="settled-thankyou-screen" class="fullscreen-gate hidden">
@@ -42,6 +75,7 @@
         <h2 id="lock-shop-name" class="shop-heading on-dark">Sapna Juice Centre</h2>
       </div>
       <div class="gate-card-body">
+        <div id="lock-device-pill" style="display:inline-block;margin:0 0 10px;padding:4px 12px;border-radius:999px;background:#E9F3F1;color:#23433D;font-size:11.5px;font-weight:800;border:1px solid rgba(54,97,88,0.28);"></div>
         <p class="gate-title">Naya Order Karne Ke Liye Table QR Scan Karein</p>
         <p class="gate-desc">
           Apne phone camera se table par laga QR code scan karein. Aapke chal rahe orders ka live status neeche dikh raha hai.
@@ -51,6 +85,7 @@
           <div class="section-mini-title"><span class="pulse-red"></span> Your Live Orders</div>
           <div id="lock-orders-list"></div>
         </div>
+        <button id="btn-lock-refresh" class="btn-outline-pill full-width" type="button">↻ Refresh Order Status</button>
       </div>
     </div>
   </section>
@@ -257,11 +292,65 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="config.js?v=1797918244"></script>
-  <script src="js/supabase-api.js?v=1797924936"></script>
-  <script src="js/tracker.js?v=1797924936"></script>
-  <script src="js/menu.js?v=1797924936"></script>
-  <script src="js/cart.js?v=1797924936"></script>
-  <script src="js/app.js?v=1797924936"></script>
+  <script src="config.js?v=1797928470"></script>
+  <script src="js/supabase-api.js?v=1797928470"></script>
+  <script src="js/tracker.js?v=1797928470"></script>
+  <script src="js/menu.js?v=1797928470"></script>
+  <script src="js/cart.js?v=1797928470"></script>
+  <script src="js/app.js?v=1797928530"></script>
+  <script id="qr-ui-compat-wiring">
+    (function () {
+      var checkoutChange = document.getElementById("btn-checkout-change-table");
+      var headerChange = document.getElementById("btn-change-table");
+      if (checkoutChange && headerChange) {
+        checkoutChange.addEventListener("click", function () { headerChange.click(); });
+      }
+
+      var searchInput = document.getElementById("search-input");
+      var clearBtn = document.getElementById("btn-clear-search");
+      if (searchInput && clearBtn) {
+        searchInput.addEventListener("input", function () {
+          clearBtn.classList.toggle("hidden", !searchInput.value.trim());
+        });
+        clearBtn.addEventListener("click", function () {
+          searchInput.value = "";
+          clearBtn.classList.add("hidden");
+          searchInput.dispatchEvent(new Event("input"));
+        });
+      }
+
+      var extraBtn = document.getElementById("btn-toggle-extra-info");
+      var extraWrap = document.getElementById("extra-info-wrap");
+      var extraArrow = document.getElementById("extra-toggle-arrow");
+      if (extraBtn && extraWrap) {
+        extraBtn.addEventListener("click", function () {
+          var isHidden = extraWrap.classList.toggle("hidden");
+          if (extraArrow) extraArrow.textContent = isHidden ? "＋" : "−";
+        });
+      }
+
+      ["addon-modal", "cart-modal", "tracker-modal"].forEach(function (mid) {
+        var el = document.getElementById(mid);
+        if (el) {
+          el.addEventListener("click", function (ev) {
+            if (ev.target === el) el.classList.add("hidden");
+          });
+        }
+      });
+
+      var hdrShop = document.getElementById("header-shop-name");
+      function syncShopNames() {
+        if (!hdrShop || !hdrShop.textContent.trim()) return;
+        ["lock-shop-name", "settled-shop-name"].forEach(function (id) {
+          var target = document.getElementById(id);
+          if (target) target.textContent = hdrShop.textContent;
+        });
+      }
+      if (hdrShop && window.MutationObserver) {
+        new MutationObserver(syncShopNames).observe(hdrShop, { childList: true, characterData: true, subtree: true });
+        syncShopNames();
+      }
+    })();
+  </script>
 </body>
 </html>
