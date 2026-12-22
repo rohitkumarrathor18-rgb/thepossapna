@@ -1,0 +1,3 @@
+[build]
+  publish = "qr_menu"
+  command = ""
