@@ -71,6 +71,7 @@
   }
 
   function openTableFirstGate() {
+    state.cart = []; // clear on table switch
     document.getElementById("main-app").classList.add("hidden");
     document.getElementById("table-first-screen").classList.remove("hidden");
     document.getElementById("gate-shop-name").textContent = state.shopName;
@@ -397,6 +398,21 @@
       return showToast("Pehle apna Table select karein");
     }
 
+    // ACTIVE_TABLE_GUARD: Ek phone se ek time par sirf ek hi active Dine-In table allow karein
+    if (state.orderMode === "DINE_IN" && state.selectedTable) {
+      const otherActive = (state.myOrders || []).find((o) => {
+        const st = String(o.status || "").toUpperCase();
+        const isActive = st === "PENDING" || st === "ACCEPTED";
+        const oTid = o.physical_table_id != null ? String(o.physical_table_id) : "";
+        return isActive && oTid && oTid !== String(state.selectedTable.id);
+      });
+      if (otherActive) {
+        return showToast(
+          `Aapka ${otherActive.table_name || "doosri table"} par order already chal raha hai.`
+        );
+      }
+    }
+
     const btn = document.getElementById("btn-place-order");
     btn.disabled = true;
     btn.textContent = "Sending Order...";
@@ -529,6 +545,7 @@
   document.getElementById("btn-gate-takeaway").onclick = () => {
     state.orderMode = "TAKEAWAY";
     state.selectedTable = null;
+    state.cart = []; // clear on mode switch
     enterMenuView();
     showToast("Takeaway mode selected");
   };
