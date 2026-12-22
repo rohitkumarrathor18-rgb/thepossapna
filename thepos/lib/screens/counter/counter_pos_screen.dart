@@ -1624,6 +1624,10 @@ Future<void> _openQuickNewOrderDialog() async {
 
       if (sid != null && sid.isNotEmpty) {
         await _cds.client.from('orders').delete().eq('session_id', sid);
+        await _cds.client
+            .from('qr_orders')
+            .update({'status': 'CANCELLED', 'reject_reason': 'Cancelled by Counter'})
+            .eq('pos_session_id', sid);
         final updated = await _cds.client
             .from('table_sessions')
             .update({'status': 'CLOSED', 'closed_at': nowIso})
