@@ -200,21 +200,24 @@ window.QrApi = (() => {
   async function fetchTableStatuses() {
     const running = {};
     const pending = {};
+    const owners = {};
+    const openSessionIds = new Set();
 
     try {
-      const [sessRes, pendRes] = await Promise.all([
+      const [sessRes, activeQrRes] = await Promise.all([
         client
           .from("table_sessions")
-          .select("physical_table_id, status")
+          .select("id, physical_table_id, status")
           .eq("status", "OPEN"),
         client
           .from("qr_orders")
-          .select("physical_table_id, status")
-          .eq("status", "PENDING")
+          .select("physical_table_id, status, device_id, pos_session_id")
+          .in("status", ["PENDING", "ACCEPTED"])
       ]);
 
       if (!sessRes.error && Array.isArray(sessRes.data)) {
         for (const row of sessRes.data) {
+          if (row.id != null) openSessionIds.add(String(row.id));
           if (row.physical_table_id != null) {
             const key = String(row.physical_table_id);
             running[key] = (running[key] || 0) + 1;
@@ -222,11 +225,28 @@ window.QrApi = (() => {
         }
       }
 
-      if (!pendRes.error && Array.isArray(pendRes.data)) {
-        for (const row of pendRes.data) {
-          if (row.physical_table_id != null) {
-            const key = String(row.physical_table_id);
+      if (!activeQrRes.error && Array.isArray(activeQrRes.data)) {
+        for (const row of activeQrRes.data) {
+          if (row.physical_table_id == null) continue;
+          const key = String(row.physical_table_id);
+          const st = String(row.status || "").toUpperCase();
+          const dev = String(row.device_id || "").trim();
+
+          if (st === "PENDING") {
             pending[key] = (pending[key] || 0) + 1;
+            if (dev) {
+              if (!owners[key]) owners[key] = [];
+              if (!owners[key].includes(dev)) owners[key].push(dev);
+            }
+          } else if (st === "ACCEPTED") {
+            const sessId = row.pos_session_id != null ? String(row.pos_session_id) : "";
+            const matchesOpenSession =
+              (sessId && openSessionIds.has(sessId)) ||
+              (!sessId && Boolean(running[key]));
+            if (matchesOpenSession && dev) {
+              if (!owners[key]) owners[key] = [];
+              if (!owners[key].includes(dev)) owners[key].push(dev);
+            }
           }
         }
       }
@@ -234,7 +254,7 @@ window.QrApi = (() => {
       console.warn("Table status fetch skipped:", e);
     }
 
-    return { running, pending };
+    return { running, pending, owners };
   }
 
   function subscribeTableStatuses(onChange) {

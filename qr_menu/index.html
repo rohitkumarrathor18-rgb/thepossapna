@@ -3,40 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Order Menu</title>
-  <link rel="stylesheet" href="css/style.css?v=1797871562" />
+  <meta name="theme-color" content="#23433D" />
+  <title>Menu • Table Ordering</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css?v=1797924936" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
-  <!-- LOCK SCREEN: Shown when link is reopened directly without scanning QR -->
-  <section id="scan-lock-screen" class="fullscreen-gate hidden">
-    <div class="gate-card">
-      <div class="gate-icon">📷</div>
-      <h2 id="lock-shop-name">Sapna Juice Centre</h2>
-      <p class="gate-title">Dobara Order Karne Ke Liye QR Scan Karein</p>
-      <p class="gate-desc">
-        Yeh ordering link sirf live QR scan se chalta hai. Naya order dene ke liye apni table par laga QR code camera se dobara scan karein.
-      </p>
-      <div id="lock-device-pill" class="device-pill">Mobile Detected</div>
-      <div id="lock-orders-section" class="lock-orders hidden">
-        <div class="lock-orders-head">
-          <h4>Aapke Active / Recent Orders</h4>
-          <button id="btn-lock-refresh" class="mini-refresh" type="button">Refresh</button>
-        </div>
-        <div id="lock-orders-list" class="tracker-stack"></div>
-      </div>
-    </div>
-  </section>
 
   <!-- FORMAL THANK YOU / BILL SETTLED SCREEN -->
   <section id="settled-thankyou-screen" class="fullscreen-gate hidden">
     <div class="gate-card thankyou-card">
-      <div class="thankyou-check">✓</div>
-      <div class="step-tag">BILL SETTLED</div>
-      <h2 id="settled-shop-name">Sapna Juice Centre</h2>
+      <div class="thankyou-ring">
+        <div class="thankyou-check">✓</div>
+      </div>
+      <div class="step-pill green">BILL SETTLED</div>
+      <h2 id="settled-shop-name" class="shop-heading">Sapna Juice Centre</h2>
       <p class="gate-title">Thank You for Dining With Us!</p>
       <p class="gate-desc">
-        Your bill has been settled at the counter. We truly appreciate your visit and hope you enjoyed your meal. We look forward to serving you again soon!
+        Your bill has been settled at the counter. We truly appreciate your visit and look forward to welcoming you again soon.
       </p>
       <div id="settled-summary" class="settled-summary hidden"></div>
       <p id="settled-countdown" class="countdown-text">Closing this page in 6 seconds...</p>
@@ -46,144 +33,235 @@
     </div>
   </section>
 
-  <!-- STEP 1 GATE: Mandatory Table Selection right after QR Scan -->
-  <section id="table-first-screen" class="fullscreen-gate hidden">
-    <div class="gate-card gate-card-wide">
-      <div class="step-tag">STEP 1 OF 2</div>
-      <h2 id="table-gate-shop">Welcome</h2>
-      <p class="gate-desc">Menu dekhne se pehle apna Table number ya Takeaway select karein</p>
+  <!-- RE-SCAN LOCK SCREEN -->
+  <section id="scan-lock-screen" class="fullscreen-gate hidden">
+    <div class="gate-card lock-card">
+      <div class="gate-banner-top">
+        <div class="brand-emblem">📷</div>
+        <div class="step-pill gold-dark">TABLE QR REQUIRED</div>
+        <h2 id="lock-shop-name" class="shop-heading on-dark">Sapna Juice Centre</h2>
+      </div>
+      <div class="gate-card-body">
+        <p class="gate-title">Naya Order Karne Ke Liye Table QR Scan Karein</p>
+        <p class="gate-desc">
+          Apne phone camera se table par laga QR code scan karein. Aapke chal rahe orders ka live status neeche dikh raha hai.
+        </p>
 
-      <div id="gate-zone-tabs" class="zone-tabs center-tabs"></div>
-      <div id="gate-table-grid" class="table-grid gate-grid"></div>
-
-      <div class="gate-divider"><span>OR</span></div>
-      <button id="btn-gate-takeaway" class="btn-outline full-width" type="button">
-        🛍️ Takeaway / Parcel Order
-      </button>
-
-      <button id="btn-gate-orders" class="btn-gold-soft full-width hidden" type="button">
-        View My Live Order Status (<span id="gate-order-count">0</span>)
-      </button>
+        <div id="lock-orders-section" class="lock-orders hidden">
+          <div class="section-mini-title"><span class="pulse-red"></span> Your Live Orders</div>
+          <div id="lock-orders-list"></div>
+        </div>
+      </div>
     </div>
   </section>
 
-  <!-- MAIN MENU APP -->
-  <div id="main-app" class="hidden">
-    <header class="top-header">
-      <div class="brand-row">
-        <div>
-          <h1 id="shop-name">Loading Menu...</h1>
-          <p class="subtitle">Live Menu • Pay at Counter</p>
+  <!-- STEP 1 GATE: DIRECT ALL-TABLES SELECTION -->
+  <section id="table-first-screen" class="fullscreen-gate hidden">
+    <div class="gate-card table-gate-card">
+      <div class="gate-banner-top table-banner">
+        <div class="brand-hero">
+          <div class="brand-badge">🍽️</div>
+          <div class="brand-hero-copy">
+            <div class="step-pill gold-dark">PURE VEG • SELF ORDER</div>
+            <h2 id="gate-shop-name" class="shop-heading on-dark left">Sapna Juice Centre</h2>
+          </div>
         </div>
-        <div class="header-actions">
-          <button id="btn-table-pill" class="pill-btn" type="button">Select Table</button>
-          <button id="btn-tracker-pill" class="pill-btn tracker-pill hidden" type="button">
-            My Orders <span id="tracker-count" class="badge">0</span>
+        <p class="gate-welcome-sub">Swagat Hai! Order karne ke liye apna Table tap karein 👇</p>
+      </div>
+
+      <div class="gate-card-body">
+        <div id="gate-zone-tabs" class="hidden"></div>
+        <div id="gate-status-legend" class="table-legend"></div>
+        <div id="gate-table-grid" class="table-grid"></div>
+
+        <div class="gate-divider"><span>YA PARCEL KE LIYE</span></div>
+
+        <button id="btn-gate-takeaway" class="btn-takeaway full-width" type="button">
+          <span class="tk-left">
+            <span class="tk-icon-box">🛍️</span>
+            <span class="tk-copy">
+              <strong>Takeaway / Parcel</strong>
+              <small>Counter se pack karwayein</small>
+            </span>
+          </span>
+          <span class="tk-arrow">→</span>
+        </button>
+
+        <button id="btn-gate-orders" class="btn-outline-pill full-width hidden" type="button">
+          🔔 Live Order Status (<span id="gate-order-count">0</span>)
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 2: MAIN VISUAL MENU APP -->
+  <div id="main-app" class="hidden">
+    <div class="hero-top">
+      <div class="hero-top-inner">
+        <div class="hero-brand-row">
+          <div class="brand-mini-logo">🍽️</div>
+          <div class="brand-text">
+            <div class="veg-trust-tag">
+              <span class="veg-mark sm"></span> PURE VEG • FRESHLY MADE
+            </div>
+            <h1 id="header-shop-name">Sapna Juice Centre</h1>
+          </div>
+          <button id="btn-tracker-pill" class="tracker-pill hidden" type="button">
+            <span class="pulse-amber"></span>
+            Status <span id="tracker-count" class="tracker-badge">0</span>
           </button>
         </div>
-      </div>
-      <div class="search-wrap">
-        <input id="search-input" type="search" placeholder="Search dosa, juice, shake, snacks..." autocomplete="off" />
-      </div>
-      <div id="category-tabs" class="category-tabs"></div>
-    </header>
 
-    <main class="menu-container">
-      <div id="loading-state" class="state-box">Loading live menu...</div>
-      <div id="error-state" class="state-box error hidden"></div>
-      <div id="menu-list" class="menu-grid"></div>
-    </main>
+        <div class="hero-meta-row">
+          <button id="btn-change-table" class="table-pill-btn" type="button">
+            <span class="live-dot"></span>
+            <span id="selected-table-pill">Table 1</span>
+            <span class="change-tag">Change ▾</span>
+          </button>
+          <span class="pay-counter-chip">💵 Pay at Counter</span>
+        </div>
+      </div>
+    </div>
 
+    <div class="sticky-controls">
+      <div class="sticky-inner">
+        <div class="search-wrap">
+          <span class="search-ico">🔍</span>
+          <input id="search-input" type="search" placeholder="Search Dosa, Juice, Shake, Pizza..." autocomplete="off" />
+          <button id="btn-clear-search" class="clear-search hidden" type="button" aria-label="Clear">✕</button>
+        </div>
+        <div id="category-tabs" class="cat-strip"></div>
+      </div>
+    </div>
+
+    <main id="menu-list" class="menu-container"></main>
+
+    <!-- FLOATING MENU CATEGORY JUMP BUTTON -->
+    <button id="btn-menu-jump" class="fab-menu-jump" type="button">
+      <span>📖</span> Menu
+    </button>
+
+    <!-- FLOATING BOTTOM CART BAR -->
     <div id="cart-bar" class="cart-bar hidden">
-      <div class="cart-bar-info">
-        <strong id="cart-bar-count">0 items</strong>
-        <span id="cart-bar-total">₹0</span>
-      </div>
-      <button id="btn-open-cart" class="btn-primary" type="button">View Cart →</button>
+      <button id="btn-open-cart" class="cart-bar-btn" type="button">
+        <div class="cart-bar-left">
+          <span class="cart-count-pill" id="cart-bar-count">0 items</span>
+          <div class="cart-total-wrap">
+            <span class="cart-total-amt" id="cart-bar-total">₹0</span>
+            <small>Pay at counter</small>
+          </div>
+        </div>
+        <div class="cart-bar-cta">
+          Order Dekhein <span>→</span>
+        </div>
+      </button>
     </div>
   </div>
 
-  <!-- DOSA-ONLY Add-on / Customize Modal -->
-  <div id="addon-modal" class="modal-backdrop hidden">
-    <div class="sheet">
+  <!-- QUICK MENU CATEGORY JUMP SHEET -->
+  <div id="menu-jump-modal" class="modal-backdrop hidden">
+    <div class="sheet-card">
+      <div class="sheet-handle"></div>
       <div class="sheet-header">
         <div>
-          <h3 id="addon-item-name">Customize Dosa</h3>
-          <p id="addon-item-price" class="muted">₹0</p>
+          <h3>Browse Menu</h3>
+          <p class="muted">Tap any category to jump directly</p>
+        </div>
+        <button id="btn-close-jump" class="icon-close" type="button">✕</button>
+      </div>
+      <div id="menu-jump-list" class="jump-list"></div>
+    </div>
+  </div>
+
+  <!-- ADD-ON MODAL -->
+  <div id="addon-modal" class="modal-backdrop hidden">
+    <div class="sheet-card">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <div>
+          <h3 id="addon-item-name">Customize Item</h3>
+          <p id="addon-item-price" class="muted"></p>
         </div>
         <button id="btn-close-addon" class="icon-close" type="button">✕</button>
       </div>
-      <div id="addon-options" class="addon-options"></div>
-      <div class="field-group">
-        <label for="addon-item-note">Dosa Note (Optional)</label>
-        <input id="addon-item-note" type="text" placeholder="e.g., Crispy, less oil, extra sambhar..." />
+      <div id="addon-options" class="addon-list"></div>
+      <div class="field-box">
+        <label for="addon-item-note">Special Request (Optional)</label>
+        <input id="addon-item-note" type="text" placeholder="e.g. Less spicy, Jain, No onion" />
       </div>
-      <button id="btn-confirm-addon" class="btn-primary full-width" type="button">Add Dosa to Cart</button>
+      <button id="btn-confirm-addon" class="btn-primary full-width" type="button">
+        Add to Cart
+      </button>
     </div>
   </div>
 
-  <!-- Cart & Checkout Modal -->
+  <!-- CHECKOUT CART SHEET -->
   <div id="cart-modal" class="modal-backdrop hidden">
-    <div class="sheet sheet-tall">
+    <div class="sheet-card">
+      <div class="sheet-handle"></div>
       <div class="sheet-header">
-        <h3>Confirm Your Order</h3>
+        <div>
+          <h3>Your Order</h3>
+          <div class="checkout-table-row">
+            <span id="checkout-selected-label" class="checkout-table-badge">Table 1</span>
+            <button id="btn-checkout-change-table" class="link-btn" type="button">Change Table</button>
+          </div>
+        </div>
         <button id="btn-close-cart" class="icon-close" type="button">✕</button>
       </div>
 
-      <div class="sheet-body">
-        <div class="selected-table-banner">
-          <div>
-            <span class="muted">Selected Table / Mode</span>
-            <strong id="checkout-selected-label">Not selected</strong>
-          </div>
-          <button id="btn-change-table" class="mini-refresh" type="button">Change Table</button>
-        </div>
+      <div id="cart-items-list" class="cart-items-scroll"></div>
 
-        <div id="cart-items-list" class="cart-items-list"></div>
+      <button id="btn-toggle-extra-info" class="extra-toggle-btn" type="button">
+        <span>👤 Name / Cooking Note (Optional)</span>
+        <span id="extra-toggle-arrow">＋</span>
+      </button>
 
-        <div class="section-card">
-          <h4>Your Details (Optional)</h4>
-          <div class="two-col">
-            <input id="cust-name" type="text" placeholder="Your Name" />
-            <input id="cust-phone" type="tel" placeholder="Mobile Number" maxlength="12" />
-          </div>
-          <input id="cust-note" type="text" placeholder="Any cooking instruction..." class="mt-8" />
+      <div id="extra-info-wrap" class="extra-info-box hidden">
+        <div class="two-col">
+          <input id="cust-name" type="text" placeholder="Your Name (Optional)" />
+          <input id="cust-phone" type="tel" placeholder="Mobile (Optional)" />
         </div>
+        <input id="cust-note" type="text" placeholder="Kitchen Note (e.g. Less spicy, Jain)" />
       </div>
 
-      <div class="sheet-footer">
-        <div class="bill-row">
-          <span>Total Payable at Counter</span>
-          <strong id="checkout-total">₹0</strong>
+      <div class="checkout-footer">
+        <div class="bill-card">
+          <div class="bill-row">
+            <span>Grand Total</span>
+            <strong id="checkout-total">₹0</strong>
+          </div>
+          <div class="bill-sub-note">Order counter par confirm hokar seedha kitchen mein jayega • Bill counter par pay karein</div>
         </div>
-        <button id="btn-place-order" class="btn-primary full-width" type="button">
-          Send Order to Counter
+        <button id="btn-place-order" class="btn-place-big full-width" type="button">
+          ✅ Order Bhejein • Place Order
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Live Order Status Tracker Modal -->
+  <!-- LIVE ORDER TRACKER MODAL -->
   <div id="tracker-modal" class="modal-backdrop hidden">
-    <div class="sheet sheet-tall">
+    <div class="sheet-card">
+      <div class="sheet-handle"></div>
       <div class="sheet-header">
-        <h3>Live Order Status</h3>
+        <div>
+          <h3>Live Order Status</h3>
+          <p class="muted">Real-time kitchen &amp; counter updates</p>
+        </div>
         <button id="btn-close-tracker" class="icon-close" type="button">✕</button>
       </div>
-      <div id="tracker-list" class="sheet-body"></div>
-      <div class="sheet-footer">
-        <button id="btn-order-more" class="btn-primary full-width" type="button">+ Order More Items</button>
-      </div>
+      <div id="tracker-list" class="tracker-scroll"></div>
     </div>
   </div>
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="config.js"></script>
-  <script src="js/supabase-api.js?v=1797871562"></script>
-  <script src="js/menu.js?v=1797871562"></script>
-  <script src="js/cart.js?v=1797871562"></script>
-  <script src="js/tracker.js?v=1797871562"></script>
-  <script src="js/app.js?v=1797871562"></script>
+  <script src="config.js?v=1797918244"></script>
+  <script src="js/supabase-api.js?v=1797924936"></script>
+  <script src="js/tracker.js?v=1797924936"></script>
+  <script src="js/menu.js?v=1797924936"></script>
+  <script src="js/cart.js?v=1797924936"></script>
+  <script src="js/app.js?v=1797924936"></script>
 </body>
 </html>
