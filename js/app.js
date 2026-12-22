@@ -376,8 +376,13 @@
       }
 
       const dismissedRejected = window.QrTracker.getDismissedRejectedIds();
+      const nowMs = Date.now();
       const visibleOrders = rawOrders.filter((o) => {
         const st = String(o.status || "").toUpperCase();
+        // HIDE_CANCELLED_AND_STALE: Cancelled ya 8 ghante se purane orders live tracker mein na dikhein
+        if (st === "CANCELLED") return false;
+        const createdMs = o.created_at ? Date.parse(o.created_at) : 0;
+        if (createdMs && (nowMs - createdMs) > 8 * 60 * 60 * 1000) return false;
         if (st === "SETTLED") return false;
         if (st === "REJECTED" && dismissedRejected.has(String(o.id))) return false;
         return true;
