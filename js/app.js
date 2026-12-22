@@ -19,7 +19,7 @@
     didInitScanCleanup: false,
     isSettledExit: false,
     settledTimer: null,
-    tableStatusMap: { running: {}, pending: {} }
+    tableStatusMap: { running: {}, pending: {}, owners: {} }
   };
 
   function showToast(msg) {
@@ -102,7 +102,7 @@
     if (legend) {
       legend.innerHTML = `
         <span class="legend-item"><i class="tbl-dot dot-free"></i>Free</span>
-        <span class="legend-item"><i class="tbl-dot dot-running"></i>Running</span>
+        <span class="legend-item"><i class="tbl-dot dot-running"></i>Running (Locked)</span>
         <span class="legend-item"><i class="tbl-dot dot-pending"></i>QR Pending</span>
         <span class="legend-item"><i class="tbl-dot dot-mine"></i>Your Table</span>
       `;
@@ -112,14 +112,14 @@
       (state.myOrders || [])
         .filter((o) => {
           const st = String(o.status || "").toUpperCase();
-          const live = String(o._live_stage || "").toUpperCase();
-          return o.physical_table_id != null && st !== "REJECTED" && live !== "SERVED";
+          return o.physical_table_id != null && (st === "PENDING" || st === "ACCEPTED");
         })
         .map((o) => String(o.physical_table_id))
     );
 
     const runningMap = (state.tableStatusMap && state.tableStatusMap.running) || {};
     const pendingMap = (state.tableStatusMap && state.tableStatusMap.pending) || {};
+    const ownersMap = (state.tableStatusMap && state.tableStatusMap.owners) || {};
 
     const allTables = [...state.tables].sort((a, b) =>
       String(a.table_name || "").localeCompare(String(b.table_name || ""), undefined, {
@@ -135,30 +135,39 @@
           state.orderMode === "DINE_IN" &&
           state.selectedTable &&
           String(state.selectedTable.id) === tid;
-        const isMine = myActiveTableIds.has(tid);
         const isRunning = Boolean(runningMap[tid]);
         const isPending = Boolean(pendingMap[tid]);
+        const ownerDevices = Array.isArray(ownersMap[tid]) ? ownersMap[tid] : [];
+        const isMine =
+          (isRunning || isPending) &&
+          (ownerDevices.includes(state.deviceId) || myActiveTableIds.has(tid));
+        const isLockedForThisDevice = (isRunning || isPending) && !isMine;
 
         let statusClass = "is-free";
         let dotClass = "dot-free";
         let statusLabel = "Free";
+        let iconChar = "🍽️";
 
         if (isMine) {
           statusClass = "is-mine";
           dotClass = "dot-mine";
           statusLabel = isPending ? "Your Order" : "Your Table";
+          iconChar = "🍽️";
         } else if (isRunning) {
-          statusClass = "is-running";
+          statusClass = "is-running is-locked";
           dotClass = "dot-running";
           statusLabel = "Running";
+          iconChar = "🔒";
         } else if (isPending) {
-          statusClass = "is-pending";
+          statusClass = "is-pending is-locked";
           dotClass = "dot-pending";
           statusLabel = "QR Pending";
+          iconChar = "🔒";
         }
 
         return `
-          <button class="table-btn ${statusClass} ${isSel ? "selected" : ""}" data-gtid="${t.id}" type="button">
+          <button class="table-btn ${statusClass} ${isSel && !isLockedForThisDevice ? "selected" : ""}" data-gtid="${t.id}" data-locked="${isLockedForThisDevice ? "1" : "0"}" type="button">
+            <span class="tbl-icon">${iconChar}</span>
             <span class="tbl-name">${window.QrMenu.escapeHtml(t.table_name)}</span>
             <span class="tbl-status"><i class="tbl-dot ${dotClass}"></i>${statusLabel}</span>
           </button>`;
@@ -169,12 +178,21 @@
       b.onclick = () => {
         const tbl = state.tables.find((t) => String(t.id) === b.dataset.gtid);
         if (!tbl) return;
+
+        if (b.dataset.locked === "1") {
+          b.classList.remove("shake");
+          void b.offsetWidth;
+          b.classList.add("shake");
+          showToast(`🔒 ${tbl.table_name} abhi Running hai — sirf pehle order wale mobile se open hogi`);
+          return;
+        }
+
         const tid = String(tbl.id);
         const isRunning = Boolean(runningMap[tid]);
         state.orderMode = "DINE_IN";
         state.selectedTable = tbl;
         enterMenuView();
-        showToast(isRunning ? `${tbl.table_name} selected (Running)` : `${tbl.table_name} selected`);
+        showToast(isRunning ? `${tbl.table_name} opened (Your Running Table)` : `${tbl.table_name} selected`);
       };
     });
   }
