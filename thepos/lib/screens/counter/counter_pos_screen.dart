@@ -283,6 +283,16 @@ class _CounterPosScreenState extends State<CounterPosScreen> {
     });
   }
 
+  String _formatSessionTime(dynamic raw) {
+    final dt = DateTime.tryParse((raw ?? '').toString())?.toLocal();
+    if (dt == null) return 'Unknown';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final int h12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final String ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    final String mm = dt.minute.toString().padLeft(2, '0');
+    return '${dt.day} ${months[dt.month - 1]}, $h12:$mm $ampm';
+  }
+
   void _showSafeNotification(
     String title,
     String message,
@@ -372,7 +382,7 @@ Map? selectedSession;
                       label,
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
-                    subtitle: Text('Opened: ${session['opened_at'] ?? 'Unknown'}'),
+                    subtitle: Text('Opened: ${_formatSessionTime(session['opened_at'])}'),
                     onTap: () => Navigator.pop(dialogContext, session),
                   );
                 },
@@ -1608,15 +1618,45 @@ Future<void> _openQuickNewOrderDialog() async {
 
     setState(() => _isSettling = true);
     try {
-      if (_selectedSessionId != null && _selectedSessionId!.isNotEmpty) {
-        await _cds.client.from('orders').delete().eq('session_id', _selectedSessionId!);
-        await _cds.client.from('table_sessions').update({'status': 'CLOSED'}).eq('id', _selectedSessionId!);
-      } else if (_selectedTable != null) {
+      final String? sid = _selectedSessionId;
+      final String? tbl = _selectedTable;
+      final String nowIso = DateTime.now().toUtc().toIso8601String();
+
+      if (sid != null && sid.isNotEmpty) {
+        await _cds.client.from('orders').delete().eq('session_id', sid);
+        final updated = await _cds.client
+            .from('table_sessions')
+            .update({'status': 'CLOSED', 'closed_at': nowIso})
+            .eq('id', sid)
+            .select('id');
+        if (updated.isEmpty) {
+          throw Exception(
+            'Table session DB mein close nahi hui (0 rows updated). Supabase table_sessions RLS UPDATE policy check karein.',
+          );
+        }
+        await _cds.closeTableSession(sid);
+      } else if (tbl != null && tbl.isNotEmpty) {
         await _cds.client
             .from('orders')
             .update({'status': 'CANCELLED'})
-            .eq('order_type', _selectedTable!)
+            .eq('order_type', tbl)
             .neq('status', 'COMPLETED');
+        final updated = await _cds.client
+            .from('table_sessions')
+            .update({'status': 'CLOSED', 'closed_at': nowIso})
+            .eq('session_label', tbl)
+            .eq('status', 'OPEN')
+            .select('id');
+        if (updated.isEmpty) {
+          await _cds.refreshActiveCaches();
+        } else {
+          for (final row in updated) {
+            final rowId = row['id']?.toString();
+            if (rowId != null && rowId.isNotEmpty) {
+              await _cds.closeTableSession(rowId);
+            }
+          }
+        }
       }
 
       if (!mounted) return;
