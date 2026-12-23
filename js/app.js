@@ -103,7 +103,7 @@
     if (legend) {
       legend.innerHTML = `
         <span class="legend-item"><i class="tbl-dot dot-free"></i>Free</span>
-        <span class="legend-item"><i class="tbl-dot dot-running"></i>Running (Locked)</span>
+        <span class="legend-item"><i class="tbl-dot dot-running"></i>Running</span>
         <span class="legend-item"><i class="tbl-dot dot-pending"></i>QR Pending</span>
         <span class="legend-item"><i class="tbl-dot dot-mine"></i>Your Table</span>
       `;
@@ -142,7 +142,7 @@
         const isMine =
           (isRunning || isPending) &&
           (ownerDevices.includes(state.deviceId) || myActiveTableIds.has(tid));
-        const isLockedForThisDevice = (isRunning || isPending) && !isMine;
+        const isLockedForThisDevice = false;
 
         let statusClass = "is-free";
         let dotClass = "dot-free";
@@ -155,15 +155,15 @@
           statusLabel = isPending ? "Your Order" : "Your Table";
           iconChar = "🍽️";
         } else if (isRunning) {
-          statusClass = "is-running is-locked";
+          statusClass = "is-running";
           dotClass = "dot-running";
           statusLabel = "Running";
-          iconChar = "🔒";
+          iconChar = "🍽️";
         } else if (isPending) {
-          statusClass = "is-pending is-locked";
+          statusClass = "is-pending";
           dotClass = "dot-pending";
           statusLabel = "QR Pending";
-          iconChar = "🔒";
+          iconChar = "🍽️";
         }
 
         return `
@@ -193,7 +193,7 @@
         state.orderMode = "DINE_IN";
         state.selectedTable = tbl;
         enterMenuView();
-        showToast(isRunning ? `${tbl.table_name} opened (Your Running Table)` : `${tbl.table_name} selected`);
+        showToast(isRunning ? `${tbl.table_name} opened (Running Table)` : `${tbl.table_name} selected`);
       };
     });
   }
