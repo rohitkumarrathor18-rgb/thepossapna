@@ -39,6 +39,11 @@ window.QrApi = (() => {
 
     const shop = (settingsRes.data && settingsRes.data[0]) || {};
     const shopName = shop.shop_name || shop.name || window.QR_CONFIG.DEFAULT_SHOP_NAME;
+    const geofence = {
+      lat: shop.cafe_lat != null && shop.cafe_lat !== "" ? Number(shop.cafe_lat) : null,
+      lng: shop.cafe_lng != null && shop.cafe_lng !== "" ? Number(shop.cafe_lng) : null,
+      radiusM: Number(shop.geofence_radius_m || 100) || 100
+    };
 
     const zones = (zonesRes.data || []).map((z) => ({
       id: z.id,
@@ -96,7 +101,34 @@ window.QrApi = (() => {
       a.name.toLowerCase().localeCompare(b.name.toLowerCase())
     );
 
-    return { shopName, zones, tables, menuItems, addonsByCat, globalAddons };
+    return { shopName, geofence, zones, tables, menuItems, addonsByCat, globalAddons };
+  }
+
+  async function submitWaiterCall(payload) {
+    const { data, error } = await client
+      .from("waiter_calls")
+      .insert(payload)
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  }
+
+  async function fetchCafeGeofence() {
+    try {
+      const { data } = await client
+        .from("shop_settings")
+        .select("cafe_lat, cafe_lng, geofence_radius_m")
+        .limit(1);
+      const shop = (data && data[0]) || {};
+      return {
+        lat: shop.cafe_lat != null && shop.cafe_lat !== "" ? Number(shop.cafe_lat) : null,
+        lng: shop.cafe_lng != null && shop.cafe_lng !== "" ? Number(shop.cafe_lng) : null,
+        radiusM: Number(shop.geofence_radius_m || 100) || 100
+      };
+    } catch {
+      return null;
+    }
   }
 
   async function submitQrOrder(payload) {
@@ -305,5 +337,5 @@ window.QrApi = (() => {
       .subscribe();
   }
 
-  return { init, fetchShopNameOnly, fetchInitialData, submitQrOrder, fetchDeviceOrders, subscribeQrOrders, fetchTableStatuses, subscribeTableStatuses };
+  return { init, fetchShopNameOnly, fetchInitialData, submitQrOrder, submitWaiterCall, fetchCafeGeofence, fetchDeviceOrders, subscribeQrOrders, fetchTableStatuses, subscribeTableStatuses };
 })();

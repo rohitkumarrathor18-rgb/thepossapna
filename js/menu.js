@@ -3,6 +3,7 @@ window.QrMenu = (() => {
   let jumpWired = false;
 
   function getCategoryVisual(raw) {
+    if (window.QrEmojiPack && window.QrEmojiPack.getCategoryVisual) return window.QrEmojiPack.getCategoryVisual(raw);
     const s = String(raw || "").toLowerCase();
     if (s === "all") return { icon: "🍽️", tone: "tone-default" };
     if (s.includes("dosa") || s.includes("south") || s.includes("uttapam") || s.includes("idli"))
@@ -149,7 +150,7 @@ window.QrMenu = (() => {
         ? `<button class="btn-addon-chip" data-open-addon="${item.id}" type="button">✨ + Add-on</button>`
         : "";
 
-    const vis = getCategoryVisual(`${item.category} ${item.item_name}`);
+    const vis = (window.QrEmojiPack && window.QrEmojiPack.getItemVisual) ? window.QrEmojiPack.getItemVisual(item) : getCategoryVisual(`${item.category} ${item.item_name}`);
 
     return `
       <div class="item-card ${totalQty > 0 ? "in-cart" : ""}">
