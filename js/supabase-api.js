@@ -202,22 +202,49 @@ window.QrApi = (() => {
     const pending = {};
     const owners = {};
     const openSessionIds = new Set();
+    const activeOrderSessionIds = new Set();
 
     try {
-      const [sessRes, activeQrRes] = await Promise.all([
+      const [sessRes, ordersRes, activeQrRes] = await Promise.all([
         client
           .from("table_sessions")
           .select("id, physical_table_id, status")
           .eq("status", "OPEN"),
+        client
+          .from("orders")
+          .select("id, session_id, status, items_detail")
+          .neq("status", "COMPLETED")
+          .neq("status", "CANCELLED"),
         client
           .from("qr_orders")
           .select("physical_table_id, status, device_id, pos_session_id")
           .in("status", ["PENDING", "ACCEPTED"])
       ]);
 
+      const hasOrdersData = !ordersRes.error && Array.isArray(ordersRes.data);
+      if (hasOrdersData) {
+        for (const ord of ordersRes.data) {
+          const st = String(ord.status || "").toUpperCase();
+          if (st === "COMPLETED" || st === "CANCELLED" || st === "PAID") continue;
+          const items = Array.isArray(ord.items_detail) ? ord.items_detail : [];
+          const hasLiveItem = items.some((it) => {
+            if (!it || typeof it !== "object") return false;
+            return String(it.status || "").toUpperCase() !== "CANCELLED";
+          });
+          if (!hasLiveItem) continue;
+          if (ord.session_id != null && String(ord.session_id).trim() !== "") {
+            activeOrderSessionIds.add(String(ord.session_id));
+          }
+        }
+      }
+
       if (!sessRes.error && Array.isArray(sessRes.data)) {
         for (const row of sessRes.data) {
-          if (row.id != null) openSessionIds.add(String(row.id));
+          const sid = row.id != null ? String(row.id) : "";
+          if (hasOrdersData && (!sid || !activeOrderSessionIds.has(sid))) {
+            continue;
+          }
+          if (sid) openSessionIds.add(sid);
           if (row.physical_table_id != null) {
             const key = String(row.physical_table_id);
             running[key] = (running[key] || 0) + 1;
@@ -263,6 +290,11 @@ window.QrApi = (() => {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "table_sessions" },
+        () => onChange()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "orders" },
         () => onChange()
       )
       .on(

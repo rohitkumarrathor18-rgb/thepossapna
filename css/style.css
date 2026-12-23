@@ -1346,3 +1346,38 @@ body {
 .table-btn.is-locked.shake {
   animation: lockShake 0.28s ease;
 }
+
+/* === QR_UI_FIX_V1 === */
+html, body {
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  overflow-x: clip !important;
+  overscroll-behavior-x: none;
+}
+
+#main-app,
+#table-first-screen {
+  overflow-x: clip !important;
+}
+
+input, textarea, select {
+  font-size: 16px !important;
+}
+
+button, a {
+  touch-action: manipulation;
+}
+
+header,
+.header,
+.app-header,
+.top-header,
+.topbar,
+.top-bar,
+.navbar,
+.menu-header,
+.gate-header {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 60 !important;
+}
