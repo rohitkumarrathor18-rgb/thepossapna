@@ -19,6 +19,8 @@
     didInitScanCleanup: false,
     isSettledExit: false,
     settledTimer: null,
+    geofence: null,
+    lastWaiterCallAt: 0,
     tableStatusMap: { running: {}, pending: {}, owners: {} }
   };
 
@@ -395,6 +397,102 @@
     }
   }
 
+
+  function haversineMeters(lat1, lng1, lat2, lng2) {
+    const R = 6371000;
+    const toRad = (d) => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  async function verifyInsideCafeArea(actionLabel) {
+    try {
+      const freshGeo = window.QrApi.fetchCafeGeofence
+        ? await window.QrApi.fetchCafeGeofence()
+        : null;
+      if (freshGeo) state.geofence = freshGeo;
+    } catch {}
+
+    const geo = state.geofence;
+    if (!geo || geo.lat == null || geo.lng == null || Number.isNaN(geo.lat) || Number.isNaN(geo.lng)) {
+      return true; // Cafe GPS not configured yet
+    }
+    const radiusM = Number(geo.radiusM || 100) || 100;
+
+    if (!navigator.geolocation) {
+      showToast("Location support nahi mila — GPS on karke Chrome/Safari use karein");
+      return false;
+    }
+
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const dist = haversineMeters(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            geo.lat,
+            geo.lng
+          );
+          const accBuffer = Math.min(Number(pos.coords.accuracy || 0), 25);
+          const effectiveDist = Math.max(0, dist - accBuffer);
+          if (effectiveDist <= radiusM) {
+            resolve(true);
+          } else {
+            showToast(`📍 Aap cafe se ${Math.round(dist)}m door hain — ${actionLabel} sirf ${radiusM}m ke andar allow hai`);
+            resolve(false);
+          }
+        },
+        (err) => {
+          if (err && err.code === 1) {
+            showToast(`📍 ${actionLabel} ke liye phone Location (GPS) Allow karein`);
+          } else {
+            showToast("�� GPS location detect nahi hui — Location ON karke phir try karein");
+          }
+          resolve(false);
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+      );
+    });
+  }
+
+  async function sendWaiterCall(reason) {
+    if (state.orderMode !== "DINE_IN" || !state.selectedTable) {
+      showToast("Waiter bulane ke liye pehle apni Table select karein");
+      openTableFirstGate();
+      return;
+    }
+    const now = Date.now();
+    if (now - state.lastWaiterCallAt < 15000) {
+      const waitSec = Math.ceil((15000 - (now - state.lastWaiterCallAt)) / 1000);
+      showToast(`Waiter call bhej di gayi hai — ${waitSec}s baad dobara call karein`);
+      return;
+    }
+    const modal = document.getElementById("waiter-call-modal");
+    showToast("📍 Cafe location verify ho rahi hai...");
+    const inside = await verifyInsideCafeArea("Waiter Call");
+    if (!inside) return;
+
+    try {
+      await window.QrApi.submitWaiterCall({
+        physical_table_id: state.selectedTable.id,
+        table_name: state.selectedTable.table_name,
+        reason: reason || "Call Waiter",
+        device_id: state.deviceId,
+        status: "PENDING"
+      });
+      state.lastWaiterCallAt = Date.now();
+      if (modal) modal.classList.add("hidden");
+      showToast(`🔔 ${state.selectedTable.table_name}: ${reason} — Waiter aa rahe hain!`);
+    } catch (e) {
+      showToast(`Waiter call failed: ${e.message || e}`);
+    }
+  }
+
   async function handlePlaceOrder() {
     if (!state.cart.length) return showToast("Pehle items add karein");
     if (state.orderMode === "DINE_IN" && !state.selectedTable) {
@@ -420,6 +518,13 @@
 
     const btn = document.getElementById("btn-place-order");
     btn.disabled = true;
+    btn.textContent = "Checking Location...";
+    const insideCafe = await verifyInsideCafeArea("Order");
+    if (!insideCafe) {
+      btn.disabled = false;
+      btn.textContent = "Send Order to Counter";
+      return;
+    }
     btn.textContent = "Sending Order...";
 
     const custName = document.getElementById("cust-name").value.trim();
@@ -585,5 +690,28 @@
     document.getElementById("tracker-modal").classList.add("hidden");
   document.getElementById("btn-place-order").onclick = handlePlaceOrder;
 
+  (document.getElementById("btn-call-waiter") || {}).onclick = () => {
+    if (state.orderMode !== "DINE_IN" || !state.selectedTable) {
+      showToast("Waiter bulane ke liye pehle Table select karein");
+      return;
+    }
+    const lbl = document.getElementById("waiter-call-table-label");
+    if (lbl) lbl.textContent = `${state.selectedTable.table_name} • Staff ko turant alert jayega`;
+    const m = document.getElementById("waiter-call-modal");
+    if (m) m.classList.remove("hidden");
+  };
+  (document.getElementById("btn-close-waiter-call") || {}).onclick = () => {
+    const m = document.getElementById("waiter-call-modal");
+    if (m) m.classList.add("hidden");
+  };
+  const wcModal = document.getElementById("waiter-call-modal");
+  if (wcModal) {
+    wcModal.addEventListener("click", (ev) => {
+      if (ev.target === wcModal) wcModal.classList.add("hidden");
+    });
+    wcModal.querySelectorAll("[data-wreason]").forEach((b) => {
+      b.onclick = () => sendWaiterCall(b.dataset.wreason);
+    });
+  }
   boot();
 })();

@@ -1381,3 +1381,67 @@ header,
   top: 0 !important;
   z-index: 60 !important;
 }
+
+/* === QR_UI_FIX_V2 === */
+.fixed-top-shell {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 80 !important;
+  background: #F6F3EC;
+  box-shadow: 0 4px 14px rgba(35, 67, 61, 0.12);
+}
+
+.fixed-top-shell .hero-top {
+  padding-top: 10px !important;
+  padding-bottom: 10px !important;
+}
+
+.fixed-top-shell .sticky-controls {
+  position: static !important;
+  box-shadow: none !important;
+}
+
+.call-waiter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1.5px solid #E5C162;
+  background: #C8992D;
+  color: #162B27;
+  font-weight: 800;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.call-waiter-btn:active {
+  transform: scale(0.96);
+}
+
+.waiter-reason-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+  margin-bottom: 8px;
+}
+
+.waiter-reason-btn {
+  padding: 14px 10px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(54, 97, 88, 0.25);
+  background: #F6F3EC;
+  color: #23433D;
+  font-weight: 800;
+  font-size: 13.5px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.waiter-reason-btn:active {
+  background: #23433D;
+  color: #FFFFFF;
+}

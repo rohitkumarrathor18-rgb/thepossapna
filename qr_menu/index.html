@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css?v=1797928470" />
+  <link rel="stylesheet" href="css/style.css?v=20261223" />
     <script>
     (function () {
       function showErr(msg) {
@@ -131,6 +131,7 @@
 
   <!-- STEP 2: MAIN VISUAL MENU APP -->
   <div id="main-app" class="hidden">
+    <div class="fixed-top-shell">
     <div class="hero-top">
       <div class="hero-top-inner">
         <div class="hero-brand-row">
@@ -153,6 +154,7 @@
             <span id="selected-table-pill">Table 1</span>
             <span class="change-tag">Change ▾</span>
           </button>
+          <button id="btn-call-waiter" class="call-waiter-btn" type="button">🔔 Call Waiter</button>
           <span class="pay-counter-chip">💵 Pay at Counter</span>
         </div>
       </div>
@@ -167,6 +169,7 @@
         </div>
         <div id="category-tabs" class="cat-strip"></div>
       </div>
+    </div>
     </div>
 
     <main id="menu-list" class="menu-container"></main>
@@ -290,14 +293,37 @@
     </div>
   </div>
 
+  <!-- CALL WAITER MODAL -->
+  <div id="waiter-call-modal" class="modal-backdrop hidden">
+    <div class="sheet-card">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <div>
+          <h3>🔔 Call Waiter</h3>
+          <p id="waiter-call-table-label" class="muted">Table service request</p>
+        </div>
+        <button id="btn-close-waiter-call" class="icon-close" type="button">✕</button>
+      </div>
+      <div class="waiter-reason-grid">
+        <button class="waiter-reason-btn" data-wreason="Call Waiter" type="button">🛎️ Call Waiter</button>
+        <button class="waiter-reason-btn" data-wreason="Water Bottle" type="button">💧 Water Bottle</button>
+        <button class="waiter-reason-btn" data-wreason="Bring Bill" type="button">🧾 Bring Bill</button>
+        <button class="waiter-reason-btn" data-wreason="Clean Table" type="button">🧹 Clean Table</button>
+        <button class="waiter-reason-btn" data-wreason="Cutlery / Napkin" type="button">🥄 Cutlery / Napkin</button>
+        <button class="waiter-reason-btn" data-wreason="Extra Plates / Sauce" type="button">🍽️ Plates / Sauce</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
 
-  <script src="config.js?v=1797928470"></script>
-  <script src="js/supabase-api.js?v=1797928470"></script>
-  <script src="js/tracker.js?v=1797928470"></script>
-  <script src="js/menu.js?v=1797928470"></script>
-  <script src="js/cart.js?v=1797928470"></script>
-  <script src="js/app.js?v=1797932762"></script>
+  <script src="config.js?v=20261223"></script>
+  <script src="js/supabase-api.js?v=20261223"></script>
+  <script src="js/tracker.js?v=20261223"></script>
+  <script src="js/emoji-pack.js?v=20261223"></script>
+  <script src="js/menu.js?v=20261223"></script>
+  <script src="js/cart.js?v=20261223"></script>
+  <script src="js/app.js?v=20261223"></script>
   <script id="qr-ui-compat-wiring">
     (function () {
       var checkoutChange = document.getElementById("btn-checkout-change-table");
