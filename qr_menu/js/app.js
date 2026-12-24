@@ -552,6 +552,47 @@
     }
   }
 
+  function getActiveDineInTableName() {
+    const owners = (state.tableStatusMap && state.tableStatusMap.owners) || {};
+    const myDev = String(state.deviceId || "").trim();
+    if (myDev) {
+      for (const [tid, devs] of Object.entries(owners)) {
+        if (Array.isArray(devs) && devs.includes(myDev)) {
+          const found = (state.tables || []).find((t) => String(t.id) === String(tid));
+          return found ? found.table_name : `Table ${tid}`;
+        }
+      }
+    }
+    const tracked = state.liveOrders || state.myOrders || [];
+    if (Array.isArray(tracked)) {
+      for (const ord of tracked) {
+        const st = String(ord.status || "").toUpperCase();
+        const tbl = String(ord.table_name || ord.order_type || "").trim();
+        const isDineIn = ord.physical_table_id != null || (tbl && !tbl.toLowerCase().startsWith("takeaway"));
+        if (isDineIn && (st === "PENDING" || st === "ACCEPTED")) {
+          return tbl || "Active Table";
+        }
+      }
+    }
+    return null;
+  }
+
+  function syncTakeawayLockUi() {
+    const tkBtn = document.getElementById("btn-gate-takeaway");
+    if (!tkBtn) return;
+    const activeTable = getActiveDineInTableName();
+    const subEl = tkBtn.querySelector("small");
+    if (activeTable) {
+      tkBtn.classList.add("locked-takeaway");
+      tkBtn.dataset.lockedTable = activeTable;
+      if (subEl) subEl.textContent = `🔒 ${activeTable} active hai — bill settle hone tak Takeaway band hai`;
+    } else {
+      tkBtn.classList.remove("locked-takeaway");
+      delete tkBtn.dataset.lockedTable;
+      if (subEl) subEl.textContent = "Counter se pack karwayein";
+    }
+  }
+
   async function handlePlaceOrder() {
     if (!state.cart.length) return showToast("Pehle items add karein");
     if (state.orderMode === "DINE_IN" && !state.selectedTable) {
@@ -578,7 +619,22 @@
     const btn = document.getElementById("btn-place-order");
     btn.disabled = true;
     btn.textContent = "Checking Location...";
-    const insideCafe = await verifyInsideCafeArea("Order");
+    if (state.orderMode === "TAKEAWAY") {
+      try {
+        if (window.QrApi && window.QrApi.fetchTableStatuses) {
+          state.tableStatusMap = await window.QrApi.fetchTableStatuses();
+        }
+      } catch {}
+      const activeTbl = getActiveDineInTableName();
+      if (activeTbl) {
+        syncTakeawayLockUi();
+        showToast(`🔒 Aapka ${activeTbl} active hai — Takeaway order nahi dal sakte`);
+        btn.disabled = false;
+        btn.textContent = "Send Order to Counter";
+        return;
+      }
+    }
+        const insideCafe = await verifyInsideCafeArea("Order");
     if (!insideCafe) {
       btn.disabled = false;
       btn.textContent = "Send Order to Counter";
@@ -774,5 +830,18 @@
   }
   (document.getElementById("gate-geo-bar") || {}).onclick = () => refreshLiveLocationStatus();
   (document.getElementById("menu-geo-pill") || {}).onclick = () => refreshLiveLocationStatus();
+  const tkGateBtn = document.getElementById("btn-gate-takeaway");
+  if (tkGateBtn) {
+    tkGateBtn.addEventListener("click", (ev) => {
+      syncTakeawayLockUi();
+      const activeTbl = getActiveDineInTableName();
+      if (activeTbl) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        showToast(`🔒 Aapka ${activeTbl} active hai — pehle table bill settle karein`);
+      }
+    }, true);
+  }
+  setInterval(syncTakeawayLockUi, 2000);
   boot();
 })();

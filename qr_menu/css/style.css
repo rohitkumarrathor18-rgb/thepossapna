@@ -1488,3 +1488,11 @@ header,
   color: #B91C1C;
   border-color: #FCA5A5;
 }
+
+/* === QR_TAKEAWAY_LOCK_V1 === */
+.btn-takeaway.locked-takeaway {
+  opacity: 0.55;
+  filter: grayscale(0.45);
+  border-style: dashed !important;
+  cursor: not-allowed;
+}
