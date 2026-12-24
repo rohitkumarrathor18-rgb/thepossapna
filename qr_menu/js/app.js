@@ -398,6 +398,62 @@
   }
 
 
+  function updateGeoStatusUi(kind, longText, shortText) {
+    const gateBar = document.getElementById("gate-geo-bar");
+    const menuPill = document.getElementById("menu-geo-pill");
+    const cls = kind === "ok" ? "geo-ok" : kind === "bad" ? "geo-bad" : "geo-neutral";
+    if (gateBar) {
+      gateBar.className = "geo-status-bar " + cls;
+      gateBar.textContent = longText;
+    }
+    if (menuPill) {
+      menuPill.className = "geo-mini-pill " + cls;
+      menuPill.textContent = shortText || longText;
+    }
+  }
+
+  async function refreshLiveLocationStatus() {
+    try {
+      const freshGeo = window.QrApi.fetchCafeGeofence
+        ? await window.QrApi.fetchCafeGeofence()
+        : null;
+      if (freshGeo) state.geofence = freshGeo;
+    } catch {}
+
+    const geo = state.geofence;
+    if (!geo || geo.lat == null || geo.lng == null || Number.isNaN(geo.lat) || Number.isNaN(geo.lng)) {
+      updateGeoStatusUi("neutral", "📍 Cafe GPS POS se set nahi hai (Open Mode)", "📍 GPS Off");
+      return;
+    }
+    const radiusM = Number(geo.radiusM || 100) || 100;
+    if (!navigator.geolocation) {
+      updateGeoStatusUi("bad", "📍 Browser mein GPS support nahi hai (HTTPS Chrome/Safari use karein)", "📍 No GPS");
+      return;
+    }
+    updateGeoStatusUi("neutral", "📍 Cafe location verify ho rahi hai...", "📍 Checking...");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const dist = haversineMeters(pos.coords.latitude, pos.coords.longitude, geo.lat, geo.lng);
+        const accBuffer = Math.min(Number(pos.coords.accuracy || 0), 25);
+        const effectiveDist = Math.max(0, dist - accBuffer);
+        const dRound = Math.round(dist);
+        if (effectiveDist <= radiusM) {
+          updateGeoStatusUi("ok", `📍 Verified: Cafe ke andar (${dRound}m / ${radiusM}m)`, `📍 ${dRound}m ✓`);
+        } else {
+          updateGeoStatusUi("bad", `📍 Aap ${dRound}m door hain — Order sirf ${radiusM}m ke andar allow hai`, `📍 ${dRound}m ✕`);
+        }
+      },
+      (err) => {
+        if (err && err.code === 1) {
+          updateGeoStatusUi("bad", "📍 Location Blocked — Tap karke GPS Allow karein", "📍 Allow GPS");
+        } else {
+          updateGeoStatusUi("bad", "📍 GPS signal nahi mila — Phone Location ON karke tap karein", "📍 Retry GPS");
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 }
+    );
+  }
+
   function haversineMeters(lat1, lng1, lat2, lng2) {
     const R = 6371000;
     const toRad = (d) => (d * Math.PI) / 180;
@@ -441,8 +497,10 @@
           const accBuffer = Math.min(Number(pos.coords.accuracy || 0), 25);
           const effectiveDist = Math.max(0, dist - accBuffer);
           if (effectiveDist <= radiusM) {
+            updateGeoStatusUi("ok", `📍 Verified: Cafe ke andar (${Math.round(dist)}m / ${radiusM}m)`, `📍 ${Math.round(dist)}m ✓`);
             resolve(true);
           } else {
+            updateGeoStatusUi("bad", `📍 Aap ${Math.round(dist)}m door hain — Order sirf ${radiusM}m ke andar allow hai`, `📍 ${Math.round(dist)}m ✕`);
             showToast(`📍 Aap cafe se ${Math.round(dist)}m door hain — ${actionLabel} sirf ${radiusM}m ke andar allow hai`);
             resolve(false);
           }
@@ -464,6 +522,7 @@
     if (state.orderMode !== "DINE_IN" || !state.selectedTable) {
       showToast("Waiter bulane ke liye pehle apni Table select karein");
       openTableFirstGate();
+      refreshLiveLocationStatus();
       return;
     }
     const now = Date.now();
@@ -713,5 +772,7 @@
       b.onclick = () => sendWaiterCall(b.dataset.wreason);
     });
   }
+  (document.getElementById("gate-geo-bar") || {}).onclick = () => refreshLiveLocationStatus();
+  (document.getElementById("menu-geo-pill") || {}).onclick = () => refreshLiveLocationStatus();
   boot();
 })();
