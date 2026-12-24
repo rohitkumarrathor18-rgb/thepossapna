@@ -431,8 +431,7 @@
       return;
     }
     updateGeoStatusUi("neutral", "📍 Cafe location verify ho rahi hai...", "📍 Checking...");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
+    getSafariSafePosition((pos) => {
         const dist = haversineMeters(pos.coords.latitude, pos.coords.longitude, geo.lat, geo.lng);
         const accBuffer = Math.min(Number(pos.coords.accuracy || 0), 25);
         const effectiveDist = Math.max(0, dist - accBuffer);
@@ -442,15 +441,30 @@
         } else {
           updateGeoStatusUi("bad", `📍 Aap ${dRound}m door hain — Order sirf ${radiusM}m ke andar allow hai`, `📍 ${dRound}m ✕`);
         }
-      },
-      (err) => {
+      }, (err) => {
         if (err && err.code === 1) {
           updateGeoStatusUi("bad", "📍 Location Blocked — Tap karke GPS Allow karein", "📍 Allow GPS");
         } else {
           updateGeoStatusUi("bad", "📍 GPS signal nahi mila — Phone Location ON karke tap karein", "📍 Retry GPS");
         }
+      });
+  }
+
+  function getSafariSafePosition(onOk, onErr) {
+    navigator.geolocation.getCurrentPosition(
+      onOk,
+      (err) => {
+        if (err && err.code === 1) {
+          onErr(err);
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          onOk,
+          onErr,
+          { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+        );
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 }
+      { enableHighAccuracy: true, timeout: 7000, maximumAge: 15000 }
     );
   }
 
@@ -486,8 +500,7 @@
     }
 
     return new Promise((resolve) => {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
+      getSafariSafePosition((pos) => {
           const dist = haversineMeters(
             pos.coords.latitude,
             pos.coords.longitude,
@@ -504,17 +517,14 @@
             showToast(`📍 Aap cafe se ${Math.round(dist)}m door hain — ${actionLabel} sirf ${radiusM}m ke andar allow hai`);
             resolve(false);
           }
-        },
-        (err) => {
+        }, (err) => {
           if (err && err.code === 1) {
             showToast(`📍 ${actionLabel} ke liye phone Location (GPS) Allow karein`);
           } else {
             showToast("�� GPS location detect nahi hui — Location ON karke phir try karein");
           }
           resolve(false);
-        },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
-      );
+        });
     });
   }
 
