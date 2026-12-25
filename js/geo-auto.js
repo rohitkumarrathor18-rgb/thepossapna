@@ -49,7 +49,7 @@ window.QrAutoGeo = (() => {
   function evaluatePosition(coords, geo) {
     const radiusM = Number((geo && geo.radiusM) || 100) || 100;
     const dist = haversineMeters(coords.latitude, coords.longitude, geo.lat, geo.lng);
-    const accBuffer = Math.min(Number(coords.accuracy || 0), 30);
+    const accBuffer = Math.min(Number(coords.accuracy || 0), 20);
     const effectiveDist = Math.max(0, dist - accBuffer);
     const dRound = Math.round(dist);
     const inside = effectiveDist <= radiusM;

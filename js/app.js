@@ -10,7 +10,7 @@
     searchQuery: "",
     cart: [],
     orderMode: "DINE_IN",
-    activeZone: "",
+    activeZone: "ALL",
     selectedTable: null,
     myOrders: [],
     deviceId: "",
@@ -144,7 +144,8 @@
         const isMine =
           (isRunning || isPending) &&
           (ownerDevices.includes(state.deviceId) || myActiveTableIds.has(tid));
-        const isLockedForThisDevice = false;
+        const _qrOwners = (state.tableStatusMap && state.tableStatusMap.owners && state.tableStatusMap.owners[String(t.id)]) || [];
+        const isLockedForThisDevice = _qrOwners.length > 0 && !_qrOwners.includes(state.deviceId);
 
         let statusClass = "is-free";
         let dotClass = "dot-free";
@@ -531,6 +532,36 @@
         return;
       }
     }
+        // QR_HARD_CHECKOUT_GUARDS_V1
+    if (state.orderMode === "TAKEAWAY") {
+      const pName = ((document.getElementById("cust-name") || {}).value || "").trim();
+      const pPhone = ((document.getElementById("cust-phone") || {}).value || "").replace(/\D/g, "");
+      if (pName.length < 2 || pPhone.length !== 10) {
+        showToast("⚠️ Parcel order ke liye Naam aur 10-digit Mobile Number zaroori hai");
+        const exWrap = document.getElementById("extra-info-wrap");
+        if (exWrap) exWrap.classList.remove("hidden");
+        const focusEl = pName.length < 2 ? document.getElementById("cust-name") : document.getElementById("cust-phone");
+        if (focusEl) focusEl.focus();
+        btn.disabled = false;
+        btn.textContent = "✅ Order Bhejein • Place Order";
+        return;
+      }
+    }
+    if (state.orderMode === "DINE_IN" && state.selectedTable) {
+      try {
+        if (window.QrApi && window.QrApi.fetchTableStatuses) {
+          state.tableStatusMap = await window.QrApi.fetchTableStatuses();
+        }
+      } catch {}
+      const tKey = String(state.selectedTable.id);
+      const tOwners = (state.tableStatusMap && state.tableStatusMap.owners && state.tableStatusMap.owners[tKey]) || [];
+      if (tOwners.length > 0 && !tOwners.includes(state.deviceId)) {
+        showToast("🔒 Is table par dusre mobile se QR order active hai — aap order nahi dal sakte");
+        btn.disabled = false;
+        btn.textContent = "✅ Order Bhejein • Place Order";
+        return;
+      }
+    }
         const insideCafe = await verifyInsideCafeArea("Order");
     if (!insideCafe) {
       btn.disabled = false;
@@ -741,5 +772,6 @@
   }
   setInterval(syncTakeawayLockUi, 2000);
   if (window.QrAutoGeo) window.QrAutoGeo.autoStart();
+  window.__QR_GET_STATE__ = () => state;
   boot();
 })();
